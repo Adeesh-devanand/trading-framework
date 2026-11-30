@@ -24,7 +24,11 @@ Where each command runs:
   - IB Gateway 10.50 negotiates server version 223 with IBKR's `ibapi` client (NautilusTrader's
     adapter needs 213+). `ib_async` reports 178 because that is its own maximum.
   - Still to do: rerun the check after the 11:45 PM New York restart.
-- Phase 3: waits for the account layer.
+- Write access on (09:23 UTC, at Adeesh's request, before the account layer): `/trading/ibkr/read_only`
+  is `no` and IBC set the Read-Only API checkbox to false. A what-if SPY limit order was accepted
+  (margin and commission estimate returned, nothing placed). Until the account layer exists, any process
+  on trading-box that connects to 127.0.0.1:4002 can place paper orders with no caps or HALT.
+- Phase 3 order tests: wait for the account layer.
 
 ## Phase 1: install IB Gateway (no login yet)
 
