@@ -12,16 +12,17 @@ Option, spread and futures posts are counted but not priced.
   ledger.py --ibkr          also check each entry price against IBKR daily bars
                             and mark open calls at the latest close (read-only)
 """
+import os
 import json
 import re
 import subprocess
 import sys
 from collections import defaultdict
 
-BASE = "/home/ec2-user/.discord-watch"
+BASE = os.path.expanduser("~/.discord-watch")
 SRC = f"{BASE}/history.jsonl"
 OUT = f"{BASE}/ledger.json"
-IBKR_READ = "/home/ec2-user/workplace/ibkr-gateway/ibkr_read.py"
+IBKR_READ = os.path.expanduser("~/workplace/ibkr-gateway/ibkr_read.py")
 AUTHORS = {"*HariSeldon*", "chinchillagrilla"}
 
 T = r"\$?([A-Z]{1,5})\b"

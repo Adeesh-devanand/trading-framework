@@ -4,7 +4,7 @@ from contextlib import redirect_stdout
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit, parse_qs
 
-GW = "/home/ec2-user/workplace/ibkr-gateway"
+GW = os.path.expanduser("~/workplace/ibkr-gateway")
 STUB_PORT, BROKER_PORT = 5098, 5097
 SEEN = []
 STATE = {"accounts": [{"accountId": "U1234567"}]}   # start as a LIVE account
@@ -166,7 +166,7 @@ check("mcp calls ok", all(not l["result"]["isError"] for l in lines[1:]), lines[
 # 10. analyst gate: get allowed, request blocked (log redirected so the real audit log stays clean)
 spec = importlib.util.spec_from_file_location("gate", f"{GW}/install/analyst_gate.py")
 gate = importlib.util.module_from_spec(spec); spec.loader.exec_module(gate)
-gate.LOG = "/home/ec2-user/.kiro/crew/workspace/scratch/gate-test.log"
+gate.LOG = os.path.expanduser("~/.kiro/crew/workspace/scratch/gate-test.log")
 for name, want in (("ibkr-ro/ibkr_get", 0), ("ibkr_history", 0), ("ibkr-ro/ibkr_request", 2), ("ibkr_place_order", 2)):
     sys.stdin = io.StringIO(json.dumps({"tool_name": name}))
     with redirect_stdout(io.StringIO()):

@@ -1,6 +1,7 @@
+import os
 import json, time, urllib.request, urllib.error
 
-tok = open('/home/ec2-user/.discord-watch/token').read().strip()
+tok = open(os.path.expanduser("~/.discord-watch/token")).read().strip()
 ids = ['1058604837467607103', '1058608221159440424', '1058609080089972847']
 guilds = {}
 for i in ids:

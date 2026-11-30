@@ -15,7 +15,7 @@ import time
 import urllib.error
 import urllib.request
 
-BASE = "/home/ec2-user/.discord-watch"
+BASE = os.path.expanduser("~/.discord-watch")
 API = "https://discord.com/api/v9"
 HOOK_URL = "http://127.0.0.1:5476/api/hooks/agent"
 SESSION = "hook:discord-watch:alt"

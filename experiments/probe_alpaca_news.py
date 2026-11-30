@@ -1,7 +1,8 @@
+import os
 import json, time, urllib.parse, urllib.request, urllib.error
 from collections import Counter
 
-cfg = json.load(open("/home/ec2-user/.trading-desk-secrets/alpaca.json"))
+cfg = json.load(open(os.path.expanduser("~/.trading-desk-secrets/alpaca.json")))
 H = {"APCA-API-KEY-ID": cfg["key_id"].strip(), "APCA-API-SECRET-KEY": cfg["secret_key"].strip()}
 D = "https://data.alpaca.markets/v1beta1/news"
 

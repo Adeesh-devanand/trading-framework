@@ -1,8 +1,9 @@
+import os
 import json, collections
 from datetime import datetime
 
 rows = []
-for l in open("/home/ec2-user/.discord-watch/history.jsonl"):
+for l in open(os.path.expanduser("~/.discord-watch/history.jsonl")):
     try:
         rows.append(json.loads(l))
     except ValueError:

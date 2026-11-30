@@ -6,6 +6,7 @@ Messages arriving while busy are queued and delivered as one batch when the turn
 At turn end it submits a market order. Checks: no data newer than the clock is ever seen,
 the fill happens after decision time, and the fill price is not the signal-time price.
 """
+import os
 import json
 import urllib.parse
 import urllib.request
@@ -35,7 +36,7 @@ def ns(iso):
 
 
 # ---------- data ----------
-cfg = json.load(open("/home/ec2-user/.trading-desk-secrets/alpaca.json"))
+cfg = json.load(open(os.path.expanduser("~/.trading-desk-secrets/alpaca.json")))
 H = {"APCA-API-KEY-ID": cfg["key_id"], "APCA-API-SECRET-KEY": cfg["secret_key"]}
 q = urllib.parse.urlencode(dict(timeframe="1Min", start=f"{DAY}T14:30:00Z", end=f"{DAY}T21:00:00Z",
                                 limit=10000, adjustment="raw", feed="sip"))
@@ -43,7 +44,7 @@ req = urllib.request.Request(f"https://data.alpaca.markets/v2/stocks/SPY/bars?{q
 raw_bars = json.load(urllib.request.urlopen(req, timeout=30))["bars"]
 
 msgs = []
-for line in open("/home/ec2-user/.discord-watch/history.jsonl"):
+for line in open(os.path.expanduser("~/.discord-watch/history.jsonl")):
     m = json.loads(line)
     if m["ts"].startswith(DAY):
         t = ns(m["ts"])

@@ -20,10 +20,10 @@ from zoneinfo import ZoneInfo
 
 from kiro_crew.cron_script import Skip
 
-sys.path.insert(0, "/home/ec2-user/.discord-watch")
+sys.path.insert(0, os.path.expanduser("~/.discord-watch"))
 from greetings import is_greeting  # noqa: E402
 
-BASE = "/home/ec2-user/.discord-watch"
+BASE = os.path.expanduser("~/.discord-watch")
 LOG = BASE + "/messages.log"
 STATE = BASE + "/desk/feeder_state.json"
 BRIEF = BASE + "/desk/BRIEF.md"

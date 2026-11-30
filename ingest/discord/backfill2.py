@@ -13,7 +13,7 @@ import urllib.error
 import urllib.request
 from datetime import datetime, timedelta, timezone
 
-BASE = "/home/ec2-user/.discord-watch"
+BASE = os.path.expanduser("~/.discord-watch")
 API = "https://discord.com/api/v9"
 USER_AGENT = "discord-watch/0.1 (personal read-only poller)"
 OUT = f"{BASE}/history.jsonl"

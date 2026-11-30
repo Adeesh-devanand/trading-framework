@@ -8,7 +8,7 @@ import urllib.request
 from datetime import date, datetime, timezone
 from zoneinfo import ZoneInfo
 
-ROOT = "/home/ec2-user/workplace/trading-desk"
+ROOT = os.path.expanduser("~/workplace/trading-desk")
 CACHE = os.path.join(ROOT, "cache")
 STATE = os.path.join(ROOT, "state")
 ET = ZoneInfo("America/New_York")

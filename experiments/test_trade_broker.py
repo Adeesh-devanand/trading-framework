@@ -5,8 +5,8 @@ from contextlib import redirect_stdout, redirect_stderr
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
-GW = "/home/ec2-user/workplace/ibkr-gateway"
-SCR = "/home/ec2-user/.kiro/crew/workspace/scratch/tb_test"
+GW = os.path.expanduser("~/workplace/ibkr-gateway")
+SCR = os.path.expanduser("~/.kiro/crew/workspace/scratch/tb_test")
 os.makedirs(SCR, exist_ok=True)
 ETC, AUDIT = f"{SCR}/etc", f"{SCR}/orders.jsonl"
 os.makedirs(ETC, exist_ok=True)

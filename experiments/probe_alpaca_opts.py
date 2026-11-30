@@ -1,6 +1,7 @@
+import os
 import json, urllib.request, urllib.parse
 
-cfg = json.load(open("/home/ec2-user/.trading-desk-secrets/alpaca.json"))
+cfg = json.load(open(os.path.expanduser("~/.trading-desk-secrets/alpaca.json")))
 H = {"APCA-API-KEY-ID": cfg["key_id"], "APCA-API-SECRET-KEY": cfg["secret_key"]}
 BASE = "https://data.alpaca.markets/v1beta1/options"
 

@@ -1,7 +1,8 @@
+import os
 import json, time, urllib.request, urllib.parse, urllib.error
 from datetime import datetime, timezone
 
-KEY = open("/home/ec2-user/.trading-desk-secrets/finnhub.key").read().strip()
+KEY = open(os.path.expanduser("~/.trading-desk-secrets/finnhub.key")).read().strip()
 
 
 def fh(path, **p):
