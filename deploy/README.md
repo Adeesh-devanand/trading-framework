@@ -38,7 +38,7 @@ Where each command runs:
 
    ```
    sudo bash deploy/ib-gateway/install.sh
-   .venv/bin/pip install -r requirements.txt        # adds ib_async for the check
+   .venv/bin/pip install -r requirements.txt        # (2026-11-30: ib_async now only in /opt/ibkr-data/venv)
    ```
 
    Pulls `ghcr.io/gnzsnz/ib-gateway:10.50.1h` (stable channel, IBC 3.24.2), installs the compose file
