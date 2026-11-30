@@ -1,17 +1,17 @@
-# IB Gateway (TWS API) for the PAPER account. Started by ib-gateway.service, not by hand.
+# IB Gateway (TWS API) for the PAPER account on trading-box. Started by ib-gateway.service, not by hand.
 # Image pinned to the stable channel, 10.50.1h with IBC 3.24.2 (2026-11-19). The image moves from IBC
 # to ibcontroller on master no earlier than 2027-01-10; that change breaks this file, so keep the pin.
+# TWS_USERID and READ_ONLY_API come from /etc/trading/ib-gateway.env, written from SSM at each start.
 name: trading
 services:
   ib-gateway:
     image: ghcr.io/gnzsnz/ib-gateway:10.50.1h
-    restart: always
+    restart: unless-stopped
     env_file:
-      - /etc/trading/ib-gateway.env        # TWS_USERID and IB_READ_ONLY, written from SSM at start
+      - /etc/trading/ib-gateway.env
     environment:
       TWS_PASSWORD_FILE: /run/secrets/ibkr_password
       TRADING_MODE: paper
-      READ_ONLY_API: ${IB_READ_ONLY:-yes}
       AUTO_RESTART_TIME: "11:45 PM"
       TWOFA_TIMEOUT_ACTION: restart
       RELOGIN_AFTER_TWOFA_TIMEOUT: "yes"

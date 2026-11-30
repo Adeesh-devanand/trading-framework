@@ -297,20 +297,19 @@ for the account layer.
 **Phase 1: IB Gateway in Docker (paper)**
 - Image `ghcr.io/gnzsnz/ib-gateway:10.50.1h` (stable channel, IBC 3.24.2), **pinned**. The image moves from IBC to
   ibcontroller on `master` no earlier than 2027-01-10, which breaks compose and env files.
-  aarch64 is supported from 10.37.1l / 10.39.1e.
 - `TRADING_MODE=paper`, password from a file (`TWS_PASSWORD_FILE`) written from SSM at start-up,
-  `AUTO_RESTART_TIME` set for IBKR's daily restart, `READ_ONLY_API=yes` for the first checks.
-- API port bound to `127.0.0.1` only (container 4004 to host 4002 for paper). VNC off, or bound to
-  localhost and reached through SSM port forwarding for troubleshooting.
-- Run under systemd with `restart: always`.
+  `AUTO_RESTART_TIME` set for IBKR's daily restart, `READ_ONLY_API` from `/trading/ibkr/read_only`
+  (missing means `yes`).
+- API port bound to `127.0.0.1` only (container 4004 to host 4002 for paper). VNC off.
+- Run by `ib-gateway.service` (systemd, root-owned files under `/opt/ib-gateway/`).
 
 **Phase 2: verify read-only against the paper account**
-- Before this phase, stop the Client Portal gateway and its auto-login timer on the KiroCrew box:
-  `sudo systemctl disable --now ibkr-paper-login.timer ibkr-gateway.service`.
+- Before this phase, stop the Client Portal gateway, its auto-login timer and both brokers on the
+  KiroCrew box (`deploy/kirocrew-box/cutover.sh`).
   The `ibkr-analyst` and `ibkr-paper-trader` agents lose their brokers from this point.
-- Connect with the NautilusTrader IB adapter (distinct `client_id` per process; not a multiple of 1000).
-  Check: account summary, positions, 1-minute and daily history, delayed or live quotes.
-  IB Gateway's server protocol must be version 213 or newer for the adapter's `ibapi` transport.
+- Run `deploy/checks/check_gateway.py` (read-only): account summary, positions, 1-minute and daily
+  history, server time. IB Gateway's server version must be 213 or newer for the NautilusTrader
+  adapter's `ibapi` transport; the adapter needs a distinct `client_id` per process, not a multiple of 1000.
 
 **Phase 3: orders on paper**
 - Set `READ_ONLY_API=no`. Route orders only through the account layer (limits, HALT, audit log).
