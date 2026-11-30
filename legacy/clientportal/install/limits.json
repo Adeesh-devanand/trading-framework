@@ -1,0 +1,30 @@
+{
+  "max_order_notional_usd": 25000,
+  "max_shares_per_order": 2000,
+  "max_open_orders": 20,
+  "max_orders_per_day": 50,
+  "options": {
+    "enabled": true,
+    "max_premium_per_order_usd": 2000,
+    "max_contracts_per_order": 20
+  },
+  "bots": {
+    "intraday": {
+      "max_orders_per_day": 30,
+      "max_open_orders": 10,
+      "max_premium_per_order_usd": 1000,
+      "max_contracts_per_order": 10,
+      "max_order_notional_usd": 10000
+    },
+    "swing": {
+      "max_orders_per_day": 15,
+      "max_open_orders": 10,
+      "max_premium_per_order_usd": 1500,
+      "max_contracts_per_order": 10,
+      "max_order_notional_usd": 15000
+    }
+  },
+  "require_bot": false,
+  "auto_confirm_all_warnings": true,
+  "auto_confirm_message_ids": []
+}

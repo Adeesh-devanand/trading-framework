@@ -1,0 +1,350 @@
+# Architecture
+
+This document is the contract for everything built on this framework: data sources, preprocessors,
+bots and strategies. Read it before adding any of those. It also contains the plan for moving from the
+IBKR Client Portal API to IB Gateway (TWS API).
+
+Status: design, 2026-11-30. Nothing below is implemented yet except where marked **exists**.
+
+## 1. Scope
+
+**V1**
+- Several bots run at the same time on one IBKR account, each with its own virtual sub-account.
+- Bot types in V1 are swing and portfolio bots: they wake once a day or once a week.
+- S&P 500 stocks only, long and short.
+- The same bot code runs in a backtest and live. Backtests replay about one year of data.
+
+**Later (not V1)**
+- Day-trading bots (minute-level cadence, events steered into a running turn).
+- Options in backtests. Options may be traded live later, but history with bid/ask is not free.
+- Live (real-money) account. V1 trades the paper account only.
+
+**Out of scope for this framework**
+- The bots and strategies themselves, the capital split between bots, and the train/test split of
+  backtest windows. The framework makes these configurable; it does not decide them.
+
+## 2. Layers
+
+```
+ RAW STREAMS      bars, corporate actions, Discord, news, SEC, Reddit attention, FX
+                  stored unchanged, append-only (Parquet)
+      |
+ PREPROCESSORS    aggregates (daily/weekly bars), indicators, pairings,
+                  Discord digests, news screening and summaries
+                  output stamped with the time it was produced
+      |
+ QUEUES           one named topic per raw or processed stream
+      |
+ BOTS             subscribe to queues, wake on their own schedule, drain their queues
+      |            ---- northbound interface: never changes between backtest and live ----
+ ACCOUNT LAYER    virtual sub-accounts, per-bot ownership of shares, caps, HALT, audit log
+      |            ---- southbound interface: swapped ----
+ BROKER           backtest: NautilusTrader simulated exchange
+                  live:     IB Gateway via the TWS API (paper account in V1)
+```
+
+Two rules hold everywhere:
+1. **Nothing reads the computer's clock.** Every component asks the framework clock. Live it is real
+   time; in a backtest it jumps to the timestamp of the next event.
+2. **Nothing sees data before it existed.** An item becomes visible at its `ingest_ts` (section 3.1).
+   A test fails the run if any component receives an item with `ingest_ts` later than the clock.
+
+## 3. Components
+
+### 3.1 Raw streams and the data store
+
+Every item from every source is stored as an **event** with this envelope:
+
+| field | meaning |
+|---|---|
+| `stream` | e.g. `bars.1m`, `discord.messages`, `news.finnhub`, `sec.filings` |
+| `key` | instrument or channel the item belongs to, e.g. `AAPL`, `#live-trades` |
+| `event_ts` | when it happened (bar close, message posted, article published, filing accepted) |
+| `ingest_ts` | when a live system could first have seen it. Visibility is by this field. |
+| `provenance` | `live` (recorded as it arrived) or `backfill` (fetched later from history) |
+| `source` | provider and endpoint, e.g. `alpaca.v2.bars.sip` |
+| `payload` | the provider's fields, unchanged |
+
+For backfilled data, `ingest_ts` is estimated: bar close time for bars, publish time for news,
+acceptance time for SEC filings, message time for Discord. Reports always split results by provenance.
+
+**Layout** (git-ignored, under `data/`):
+
+```
+data/raw/<stream>/<key>/<YYYY-MM-DD>.parquet      one file per stream, key and day
+data/processed/<preprocessor>/<version>/<key>/<YYYY-MM-DD>.parquet
+data/llm-cache/<backend>/<model>/                  see 3.7
+```
+
+Raw files are never edited. A correction is a new file version, never an overwrite.
+
+**Read-through cache.** Each source implements one interface:
+
+```python
+class Source:
+    stream: str
+    def fetch(self, key: str, start: datetime, end: datetime) -> list[Event]: ...
+```
+
+The store asks a source only for days it does not have, writes them, and serves from disk from then on.
+Reruns therefore read identical data. The backtest runner prefetches one simulated day ahead so the
+replay does not stall on rate limits.
+
+**Archive-only sources** must be recorded continuously from now on, because their history disappears
+or never existed: Finnhub news (free tier keeps about one year), ApeWisdom (no history), and Discord
+(the live poller is the only source of edits-free, as-seen messages).
+
+**Sources (V1)**
+
+| stream | source | history | notes |
+|---|---|---|---|
+| `bars.1m`, `bars.1d` | Alpaca SIP, `adjustment=raw` | 2016+ | includes delisted symbols; 10,000 bars per call, 200 calls/min |
+| `corporate_actions` | Alpaca | 2016+ | splits and dividends, applied on their dates |
+| `discord.messages` | Discord alt account | 2025-11-28+ | **exists** (ingest/discord); threads skipped by decision |
+| `news.finnhub` | Finnhub company-news | ~1 year, sliding | fetch one day per call (about 250 items max per call); noisy |
+| `news.alpaca` | Alpaca news | 2026-04-29+ | items arrive in batches at :01 and :31 |
+| `sec.filings`, `sec.facts` | SEC EDGAR | decades | acceptance time to the second; use only values filed on or before the as-of date |
+| `reddit.attention` | ApeWisdom | forward only | hourly snapshot |
+| `fx.usdcad` | Bank of Canada Valet | years | daily |
+| `universe.sp500` | membership by date | rebuilt | needed so backtests trade what was in the index that day |
+
+Dropped after probing: GDELT (noisy, redundant), Finnhub non-news endpoints (current values only, so
+they leak the future), IBKR 5-second bars (malformed), IBKR as the bulk history source (Alpaca is
+about 40 times faster for the same bars).
+
+### 3.2 Preprocessors
+
+A preprocessor subscribes to one or more streams and publishes one output stream.
+
+- Output events carry `event_ts = ingest_ts = the time the output was produced`, never the time of the
+  inputs. A Discord digest built at 16:30 is visible from 16:30 and contains only messages from before.
+- Deterministic preprocessors (daily bars from 1-minute bars, indicators, joins) are plain code.
+- LLM preprocessors (news screening, summaries) go through the LLM layer (3.7) and are cached.
+- Each preprocessor has a `version`. Changing its code or prompt bumps the version, and outputs are
+  stored per version, so old backtests stay reproducible.
+- In NautilusTrader terms a preprocessor is an **Actor** that publishes custom data on the message bus.
+
+News screening (planned): exact and near-duplicate removal in code first (embeddings such as
+`cohere.embed-v4:0`), then a model judges "noise or redundant?" against news published earlier only.
+The verdict is stored as its own event with model and prompt version; articles are never deleted.
+Check verdicts against about 100 hand-labelled articles before trusting them.
+
+### 3.3 Queues
+
+- One topic per stream, named like the stream: `bars.1d`, `discord.digest.daily`, `news.summary.daily`.
+- Each bot subscribes to a set of topics. Events accumulate in the bot's queue between wake-ups.
+- On wake-up the bot drains its queues and gets the events in `ingest_ts` order.
+- Implemented on the NautilusTrader message bus (live and backtest use the same bus).
+
+### 3.4 Bots (northbound interface)
+
+Bots depend only on this framework's SDK, never on NautilusTrader or IBKR directly. If the engine
+is replaced later, bots do not change.
+
+```python
+class Bot:
+    id: str                         # unique; prefixes every order id
+    schedule: Schedule              # e.g. "after close every trading day", "Friday after close"
+    subscriptions: list[str]        # topic names
+    config: dict                    # strategy parameters, model choices; hashed into run metadata
+
+    def on_wake(self, ctx: Context) -> None: ...
+
+class Context:
+    now: datetime                   # framework clock, ET-aware
+    queues: Queues                  # ctx.queues.drain("bars.1d") -> list[Event]
+    data: AsOfData                  # point-in-time lookups (bars, filings) bounded by `now`
+    account: Account                # the bot's own virtual sub-account (3.5)
+    llm: LLM                        # cached model calls (3.7)
+    log: Logger                     # structured; stored with the run
+```
+
+- `Schedule` uses the NYSE trading calendar (holidays, half days) in America/New_York.
+- A bot wakes, reads, decides, places orders, and returns. V1 bots wake at most once a day, so a slow
+  turn never overlaps the next wake-up. (Overlap handling is a V2 concern for day-trading bots.)
+- `AsOfData` is the only way to look up history, and it refuses anything after `now`. LLM tools in a
+  backtest (for example a research tool) must read through it instead of the live web.
+
+### 3.5 Account layer
+
+One IBKR account is split into virtual sub-accounts, one per bot. IBKR sees one netted account;
+the account layer keeps the truth per bot.
+
+**Ownership.** Every order id starts with the bot id. Every fill is attributed to that bot. The ledger
+records, per bot: cash, positions (long or short) with lots and cost basis, realized and unrealized P&L,
+fees, and a borrow-fee accrual for shorts.
+
+**Invariants, checked after every fill and at every reconciliation:**
+- The sum of all bots' positions in a symbol equals IBKR's position in that symbol.
+- A bot can only sell shares it owns, or open a short within its own limits. It can never close another
+  bot's position. Two bots may hold the same symbol in opposite directions; IBKR will show the net.
+- A mismatch halts new orders for the affected symbol and raises an alert.
+
+**Per-bot limits** (values are configuration, not decided here): allocated capital, max order notional,
+max position size, max gross and net exposure, max short exposure, orders per day, open orders.
+Account-wide: the HALT switch, which stops all new orders, and an append-only audit log of every request.
+
+**Shorting.** Live: check IBKR's shortable-shares data before a short. Backtest: assume S&P 500 stocks
+are borrowable, charge a configurable borrow fee, and apply a margin requirement per bot.
+
+**Orders cross, they do not net.** If bot A buys and bot B sells the same symbol at once, both orders go
+to the broker. Internal netting would save commissions but makes fills harder to simulate honestly.
+
+```python
+class Account:
+    cash: Money
+    positions: dict[str, Position]
+    def submit(self, order: OrderRequest) -> OrderId: ...      # checked against limits first
+    def cancel(self, order_id: OrderId) -> None: ...
+    def open_orders(self) -> list[Order]: ...
+    def fills(self, since: datetime | None = None) -> list[Fill]: ...
+```
+
+### 3.6 Broker (southbound interface)
+
+```python
+class Broker:
+    def submit(self, order: BrokerOrder) -> None: ...
+    def cancel(self, client_order_id: str) -> None: ...
+    def positions(self) -> dict[str, Decimal]: ...
+    def subscribe_fills(self, callback) -> None: ...
+```
+
+- **Backtest:** NautilusTrader `BacktestEngine` with its simulated exchange. Bots see daily bars;
+  execution runs on 1-minute bars. An order placed after the close fills in the next session.
+- **Fill rule:** NautilusTrader fills a market order at the last completed bar's close plus slippage and
+  has no next-bar-open mode (verified in `experiments/nt_spike.py`). We add a fill model: next 1-minute
+  bar's open plus configurable slippage, plus IBKR commissions. Limit orders fill only if the bar trades
+  through the price.
+- **Live:** NautilusTrader `LiveNode` with its Interactive Brokers adapter, connected to IB Gateway
+  (section 5). The account layer wraps it so limits, HALT and the audit log apply.
+
+### 3.7 LLM layer
+
+```python
+llm.call(backend="bedrock", model="anthropic.claude-haiku-5-5", prompt_id="news-screen",
+         prompt_version=3, inputs={...}, output_schema=Schema, tools=None)
+```
+
+- **Backends:** Amazon Bedrock (Converse API, supports tool use) and Jev (TypeSafe AI decision model:
+  typed answers with confidence, not text; reached over its own API, not on Bedrock).
+- **Cache key:** hash of backend, model, model parameters, prompt id and version, inputs, and for
+  multi-step tool use the whole conversation so far including tool results.
+- **Stored with each entry:** response, input and output tokens, cost, latency, timestamp.
+- **Modes:** `live` calls the model and stores the answer; `replay` uses the cache and calls the model
+  only on a miss, within a token budget; `strict` treats a miss as an error.
+- Bedrock batch inference (about half price) suits the first run of a new prompt version over a backtest.
+- The model is a config value on each bot or preprocessor. Model choice is tuning, done later.
+
+### 3.8 Run modes and speed
+
+- `backtest`: events replayed as fast as possible.
+- `backtest --speed Nx`: replay paced against wall time, for watching a run.
+- `paper`: live data, IB Gateway paper account.
+- `live`: real money. Not in V1, and needs a separate go-ahead.
+
+### 3.9 Results and reproducibility
+
+Each run writes `runs/<run_id>/` with: git commit, framework and bot config hashes, data-store
+manifest (which raw and processed files were read), LLM cache hit and miss counts and cost, per-bot
+equity curve, trades, fees, exposure, and a benchmark (configurable; SPY buy-and-hold by default).
+A rerun with the same commit, config, data and a warm cache must produce identical results.
+
+### 3.10 Lookahead guards (tests)
+
+- No component receives an event whose `ingest_ts` is later than the clock.
+- `AsOfData` refuses any query past `now`.
+- Bars become visible at their close, never at their open (Alpaca stamps bars at the open; the store
+  converts).
+- Prices are raw; splits are applied on their dates. A bot never sees a split-adjusted price from the
+  future.
+- SEC values are filtered by filing date, so later restatements do not leak backwards
+  (the old `trading-desk` `feeds.py` keeps the latest filed value; it must not be used as-is).
+- Processed events are stamped with their production time.
+
+## 4. Engine: NautilusTrader
+
+- Version **2.0.0rc6**, pinned. The 1.x wheels need glibc 2.35 (Amazon Linux 2023 has 2.34); releases
+  after rc6 need Python 3.13. The 2.0 line is a release candidate, so expect API changes and pin exactly.
+- Verified on a real day (2026-11-20, SPY 1-minute bars plus 62 Discord messages as custom data):
+  custom data routes to strategies, timers work for virtual "thinking" time, no lookahead was seen,
+  and fills and commissions are applied. See `experiments/nt_spike.py`.
+- Mapping: preprocessors are Actors, queues are message-bus topics, the framework's bot runner is one
+  Strategy per bot, the account layer sits between the runner and the order factory, the simulated
+  exchange and the IB adapter are the two brokers.
+
+## 5. TWS switching plan
+
+Today the paper account runs through the Client Portal Web API on the KiroCrew box
+(`legacy/clientportal/`). IBKR allows one login per username, so Client Portal and IB Gateway cannot
+both be logged in to the paper account. The switch moves everything to IB Gateway on a dedicated
+trading host.
+
+**Phase 0: trading host**
+- New EC2 instance, separate from the KiroCrew box: `t4g.large` (ARM, 8 GB) or similar, 100 GB gp3,
+  Amazon Linux 2023, us-east-2. No agent shell access.
+- Instance role: `bedrock:InvokeModel` for the chosen models, `ssm:GetParameter` on the framework's
+  parameters, S3 write to the backup bucket. Nothing else.
+- Secrets in SSM Parameter Store (SecureString): IBKR paper username and password, Alpaca key and
+  secret, Finnhub key, Discord alt token, Jev key.
+- Docker installed; the framework deployed from git; Python 3.12 virtualenv with the pinned packages.
+
+**Phase 1: IB Gateway in Docker (paper)**
+- Image `ghcr.io/gnzsnz/ib-gateway`, **pinned to an exact version tag**. The image moves from IBC to
+  ibcontroller on `master` no earlier than 2027-01-10, which breaks compose and env files.
+  aarch64 is supported from 10.37.1l / 10.39.1e.
+- `TRADING_MODE=paper`, password from a file (`TWS_PASSWORD_FILE`) written from SSM at start-up,
+  `AUTO_RESTART_TIME` set for IBKR's daily restart, `READ_ONLY_API=yes` for the first checks.
+- API port bound to `127.0.0.1` only (container 4004 to host 4002 for paper). VNC off, or bound to
+  localhost and reached through SSM port forwarding for troubleshooting.
+- Run under systemd with `restart: always`.
+
+**Phase 2: verify read-only against the paper account**
+- Before this phase, stop the Client Portal gateway and its auto-login timer on the KiroCrew box:
+  `sudo systemctl disable --now ibkr-paper-login.timer ibkr-gateway.service`.
+  The `ibkr-analyst` and `ibkr-paper-trader` agents lose their brokers from this point.
+- Connect with the NautilusTrader IB adapter (distinct `client_id` per process; not a multiple of 1000).
+  Check: account summary, positions, 1-minute and daily history, delayed or live quotes.
+  IB Gateway's server protocol must be version 213 or newer for the adapter's `ibapi` transport.
+
+**Phase 3: orders on paper**
+- Set `READ_ONLY_API=no`. Route orders only through the account layer (limits, HALT, audit log).
+- Tests: a small market order and cancel, a limit order, a short and cover, two bots in the same symbol
+  with the ownership invariant holding, HALT blocking new orders, reconciliation after a gateway restart.
+
+**Phase 4: tools for agents (optional)**
+- Rebuild the read-only and trade MCP tools on the new host's account layer, if agents should still
+  read the account or trade. Agents reach them over a private, authenticated channel, never over the
+  public internet.
+
+**Rollback:** stop the container and re-enable the Client Portal services on the KiroCrew box
+(`sudo systemctl enable --now ibkr-gateway.service ibkr-paper-login.timer`). The old brokers are
+unchanged until Phase 4.
+
+**Live account (later, separate decision):** IB Gateway with a live login needs its 2FA approved on
+the IBKR app, typically about once a week; `AUTO_RESTART_TIME` avoids daily 2FA. Everything above
+stays paper-only until then.
+
+## 6. Repository layout (target)
+
+```
+docs/            ARCHITECTURE.md, SETUP.md
+framework/       clock, events, store, sources, preprocess, queues, bot SDK, account, brokers, llm, runner
+ingest/          data recorders and backfills (Discord exists; news, bars, SEC to come)
+bots/            bots, one package each (out of scope for the framework)
+deploy/          trading host: compose file, systemd units, SSM parameter names, bootstrap script
+experiments/     probes and spikes
+legacy/          Client Portal brokers, kept until the TWS switch is done
+tests/           lookahead guards, account-layer invariants, fill model, reproducibility
+data/, runs/     git-ignored
+```
+
+## 7. Known caveats
+
+- Discord: edits are baked in, deleted messages are missing, threads are skipped, 93 messages are
+  image-only, and volume fell from about 5,000 a month (Dec-Jan) to about 1,100 a month (Aug-Nov).
+- Finnhub news: Yahoo is 75-85% of items, and many items for a ticker are not about it.
+- Alpaca news starts 2026-04-29, comes from one provider (fiscal.ai), and lands up to 30 minutes late.
+- Survivorship: prices for delisted names exist in Alpaca, but S&P 500 membership by date must be
+  rebuilt (current list plus dated additions and removals) and spot-checked.
+- One year of history is short. Results with fewer than about 30 trades per setup are not evidence.

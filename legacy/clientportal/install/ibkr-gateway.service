@@ -1,0 +1,23 @@
+[Unit]
+Description=IBKR Client Portal Gateway (loopback only, firewall-guarded)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=ibkrgw
+Group=ibkrgw
+WorkingDirectory=/opt/ibkr-gateway/clientportal.gw
+# '+' runs the guard as root even though the service runs as ibkrgw.
+# If the firewall rules fail to load, the gateway does not start.
+ExecStartPre=+/opt/ibkr-gateway/guard.sh
+ExecStart=/opt/ibkr-gateway/clientportal.gw/bin/run.sh root/conf.yaml
+Restart=on-failure
+RestartSec=10
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/opt/ibkr-gateway/clientportal.gw
+
+[Install]
+WantedBy=multi-user.target

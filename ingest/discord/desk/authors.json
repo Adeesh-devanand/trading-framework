@@ -1,0 +1,6 @@
+{
+  "priority": ["Twitter: RealDayTrading", "*HariSeldon*"],
+  "digest": ["neothedreamer2020", "jesse (<-- rude)"],
+  "window_ny": ["09:30", "16:00"],
+  "digests_ny": {"midday": "12:00", "eod": "16:00"}
+}

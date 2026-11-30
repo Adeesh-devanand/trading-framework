@@ -1,0 +1,18 @@
+[Unit]
+Description=Read-only broker in front of the IBKR gateway (127.0.0.1:5001)
+After=ibkr-gateway.service
+Wants=ibkr-gateway.service
+
+[Service]
+User=ibkrro
+Group=ibkrro
+ExecStart=/usr/bin/python3 /opt/ibkr-ro/broker.py
+Restart=always
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,18 @@
+[Unit]
+Description=IBKR paper-account automatic login (one attempt)
+After=ibkr-gateway.service
+Requires=ibkr-gateway.service
+
+[Service]
+Type=oneshot
+User=ibkrlogin
+Group=ibkrlogin
+StateDirectory=ibkr-login
+Environment=HOME=/var/lib/ibkr-login
+Environment=PLAYWRIGHT_BROWSERS_PATH=/opt/ibkr-login/browsers
+ExecStart=/opt/ibkr-login/venv/bin/python /opt/ibkr-login/paper_login.py
+TimeoutStartSec=180
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict

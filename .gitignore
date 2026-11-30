@@ -1,0 +1,33 @@
+# Secrets: never commit. Keys live in SSM Parameter Store / chmod-600 files outside the repo.
+*.key
+*.pem
+*secret*
+*credentials*
+.env
+.env.*
+!.env.example
+
+# Data store (raw + processed streams, caches). Backed up to S3, not git.
+data/
+cache/
+state/
+*.parquet
+*.sqlite
+*.db
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+*.egg-info/
+.pytest_cache/
+
+# Logs and run output
+*.log
+runs/
+
+# IBKR binaries (proprietary, downloaded at install time)
+clientportal.gw/
+clientportal.gw.zip
+*.jar

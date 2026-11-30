@@ -1,0 +1,19 @@
+[Unit]
+Description=Paper-only trade broker in front of the IBKR gateway (127.0.0.1:5002)
+After=ibkr-gateway.service
+Wants=ibkr-gateway.service
+
+[Service]
+User=ibkrtrade
+Group=ibkrtrade
+ExecStart=/usr/bin/python3 /opt/ibkr-trade/trade_broker.py
+Restart=always
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/var/log/ibkr-trade
+
+[Install]
+WantedBy=multi-user.target
