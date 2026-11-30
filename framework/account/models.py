@@ -13,6 +13,38 @@ ZERO = Decimal(0)
 BOT_ID_RE = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
 SYMBOL_RE = re.compile(r"^[A-Z][A-Z0-9.]{0,9}$")
 
+# The money manager's principal id. Not a bot: it cannot be registered with add_bot.
+MONEY_ID = "money"
+RESERVED_IDS = frozenset({MONEY_ID})
+# The only forex contract: IBKR secType CASH, USD.CAD. A buy buys USD and pays CAD.
+FX_SYMBOL = "USD.CAD"
+FX_SEC_TYPE = "CASH"
+
+# "<bot_id>-<seq>" or "<bot_id>-s<slot>-<seq>". Bot ids contain no "-", so the first "-" ends the
+# bot id. A slot is a canonical non-negative integer (no leading zeros) and always has an "s" prefix.
+ORDER_ID_RE = re.compile(r"([a-z][a-z0-9_]{0,31})-(?:s(0|[1-9][0-9]{0,8})-)?([0-9]{1,12})")
+
+
+@dataclass(frozen=True)
+class ParsedOrderId:
+    bot_id: str
+    slot: int | None
+    seq: int
+
+
+def parse_order_id(order_id: str) -> ParsedOrderId:
+    """Split an order id into bot id, optional slot and sequence. Raises ValueError if malformed."""
+    m = ORDER_ID_RE.fullmatch(order_id) if isinstance(order_id, str) else None
+    if m is None:
+        raise ValueError(f"malformed order id {order_id!r}")
+    return ParsedOrderId(m.group(1), None if m.group(2) is None else int(m.group(2)), int(m.group(3)))
+
+
+def check_slot(slot: object) -> int:
+    if isinstance(slot, bool) or not isinstance(slot, int) or not 0 <= slot <= 999_999_999:
+        raise ValueError(f"slot must be a non-negative integer, got {slot!r}")
+    return slot
+
 
 class Side(str, Enum):
     BUY = "BUY"
@@ -86,15 +118,54 @@ class OrderRequest:
         return self.quantity * self.side.sign
 
 
+@dataclass(frozen=True)
+class ForexRequest:
+    """A USD.CAD order. Only the money manager may place one. Quantity is in USD."""
+
+    side: Side
+    quantity: Decimal
+    order_type: OrderType = OrderType.MARKET
+    limit_price: Decimal | None = None  # CAD per USD
+    tif: TimeInForce = TimeInForce.DAY
+
+    def __post_init__(self) -> None:
+        q = Decimal(self.quantity)
+        if q <= 0 or q != q.to_integral_value():
+            raise ValueError("quantity must be a positive whole number of USD")
+        object.__setattr__(self, "quantity", q)
+        if self.order_type is OrderType.LIMIT:
+            if self.limit_price is None or Decimal(self.limit_price) <= 0:
+                raise ValueError("limit order needs a positive limit_price")
+            object.__setattr__(self, "limit_price", Decimal(self.limit_price))
+        elif self.limit_price is not None:
+            raise ValueError("market order cannot carry a limit_price")
+
+    @property
+    def symbol(self) -> str:
+        return FX_SYMBOL
+
+    @property
+    def currency(self) -> str:  # quote currency
+        return "CAD"
+
+    @property
+    def sec_type(self) -> str:
+        return FX_SEC_TYPE
+
+
 @dataclass
 class Order:
     order_id: str
     bot_id: str
-    request: OrderRequest
+    request: "OrderRequest | ForexRequest"
     created_ts: datetime
     status: OrderStatus = OrderStatus.SUBMITTED
     filled_quantity: Decimal = ZERO
     reason: str | None = None
+
+    @property
+    def slot(self) -> int | None:
+        return parse_order_id(self.order_id).slot
 
     @property
     def remaining(self) -> Decimal:

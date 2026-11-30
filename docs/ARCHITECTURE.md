@@ -186,12 +186,16 @@ class Context:
 
 One IBKR account is split into virtual sub-accounts, one per bot. IBKR sees one netted account;
 the account layer keeps the truth per bot. **Core exists** in `framework/account/`
-(`tests/account/` covers every rule below against `FakeBroker`). Not yet built: the NautilusTrader
-backtest broker, the IB Gateway live broker, and the local API the `bots` user calls (section 6).
+(`tests/account/` covers every rule below against `FakeBroker`), including slot order ids, the
+daily-loss breaker and the money manager. Not yet built: the NautilusTrader backtest broker, the IB
+Gateway live broker, and the local API the `bots` user calls (section 6), which must map each caller
+to its own `Account` handle.
 
 **Ownership.** Every order id is `<bot_id>-<seq>`, or `<bot_id>-s<slot>-<seq>` for a slot-pool bot
 (section 3.11). It is sent to IBKR as `orderRef`, and every fill is booked to the bot that owns the order. Bot ids are lowercase letters, digits and `_`, so the prefix is
-unambiguous. Per bot the ledger keeps: cash, signed positions with average-cost basis, realized P&L,
+unambiguous. A bot asks for a slot with `Account.submit(order, slot=n)` (`n` a non-negative integer);
+`parse_order_id` splits an id and rejects anything malformed (leading-zero slot, missing `s`, extra
+parts). Per bot the ledger keeps: cash, signed positions with average-cost basis, realized P&L,
 commissions and borrow fees. A sell by a bot that holds no shares opens a short for that bot; it can
 never reduce another bot's shares. Two bots may hold the same symbol in opposite directions; IBKR shows the net.
 
@@ -229,20 +233,33 @@ Phase 3 must test whether IBKR's self-trade prevention rejects or cancels one si
 **Daily-loss circuit breaker.** `BotLimits.max_daily_loss` per bot and `AccountLimits.max_daily_loss`
 for the whole account, in dollars (unset = off). A bot's day P&L is its equity now minus its equity at
 the start of the New York day, less any allocation changes made that day. Equity is cash plus positions
-marked at the latest price, so realized and unrealized losses both count. It is checked after every
-fill and every mark update. A per-bot trip blocks that bot's new orders; an account-wide trip (sum of
+marked at the latest price, so realized and unrealized losses both count (commissions and borrow fees
+too). Marks come from fills and from `update_marks(prices)`, both written to the audit log, so replay
+reproduces day P&L. The start-of-day baseline is the equity at the first record of the new NY day. The
+breaker is checked after every fill and every mark update. A per-bot trip blocks that bot's new orders; an account-wide trip (sum of
 all bots' day P&L) sets HALT. Cancels still go through. The trip is written to the audit log with that
-day's losing fills, and only a human can clear it (`clear_breaker`, not exposed on the bots' API). It is
+day's losing fills (fills that realized a loss), and only a human can clear it
+(`AccountManager.clear_breaker(operator, reason, bot_id=None)`, not on `Account`, so not on the bots'
+API; no `bot_id` clears the account-wide trip and removes HALT). A new NY day does not clear a trip.
+Clearing re-bases that day's P&L to zero from that moment, so the same loss does not re-trip at once. It is
 a fault detector (stale data, a bug, a misread regime causing a run of losses for one reason), not a
 strategy rule, so its level is set wide enough never to fire on a normal bad day.
 
-**Money manager.** One component under the reserved id `money`, with its own limits and audit records,
-owns money. Only it can:
+**Money manager.** One component under the reserved id `money` (no bot may use it), with its own audit
+records, owns money. Its caller identity is the id of the `Account` handle the call came through:
+`mgr.account("money")` is its handle, and every money action on a bot's handle is refused with a reason
+and an audit record. Only `money` can:
 - change a bot's allocation, moving cash between the account's unallocated pool and the bot;
-- place CAD.USD forex orders (the account's base currency is CAD);
-- record deposits and withdrawals, which cannot be made through the API, then reallocate after them;
-- block new opening orders account-wide when excess liquidity or margin is thin (`entries_blocked`).
-  Orders that only reduce a position still go through; HALT stops everything.
+- place USD.CAD forex orders (IBKR secType CASH; a buy buys USD and pays CAD; the account's base
+  currency is CAD). Fills update the pool's USD and CAD balances; commission is charged in CAD;
+- record deposits and withdrawals into the pool, which cannot be made through the API, then reallocate after them;
+- block new opening orders account-wide when excess liquidity or margin is thin
+  (`block_entries(reason)`, `unblock_entries()`). A bot order is refused unless it only reduces the
+  position: opposite to it and, with the bot's open orders on that side, no larger than it, so an
+  order that would flip through zero is also refused. HALT stops everything, reductions included.
+
+Allocation changes are `move_cash(bot_id, amount)` (positive: pool to bot, negative: bot to pool,
+never below the bot's cash). A bot created by `add_bot` is funded directly and not from the pool.
 
 A trading bot that tries any of these is refused. How capital is split between bots is policy, outside
 the framework.

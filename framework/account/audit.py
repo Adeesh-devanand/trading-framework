@@ -64,3 +64,11 @@ class HaltSwitch:
 
     def active(self) -> bool:
         return self.path.exists()
+
+    def set(self, reason: str) -> None:
+        """Raise HALT. Called when the account-wide breaker trips. Only a human removes the file."""
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.path.write_text(reason + "\n", encoding="utf-8")
+
+    def clear(self) -> None:
+        self.path.unlink(missing_ok=True)

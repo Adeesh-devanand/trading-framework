@@ -24,6 +24,12 @@ class BotLimits:
     allow_margin: bool = False  # False: buys must be covered by the bot's own cash
     symbols: frozenset[str] | None = None  # allowlist; None = any symbol
     market_buffer: Decimal = Decimal("0.02")  # market buys are priced at ref * (1 + buffer) for checks
+    max_daily_loss: Decimal | None = None  # dollars per New York day; None = breaker off for this bot
+
+
+@dataclass(frozen=True)
+class AccountLimits:
+    max_daily_loss: Decimal | None = None  # dollars per New York day, all bots summed; None = off
 
 
 def check_order(

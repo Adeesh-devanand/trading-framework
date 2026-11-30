@@ -14,7 +14,7 @@ from .models import ZERO, Fill, OrderStatus, OrderType, Side, TimeInForce
 
 @dataclass(frozen=True)
 class BrokerOrder:
-    client_order_id: str  # "<bot_id>-<seq>"; sent to IBKR as orderRef
+    client_order_id: str  # "<bot_id>-<seq>" or "<bot_id>-s<slot>-<seq>"; sent to IBKR as orderRef
     symbol: str
     side: Side
     quantity: Decimal
@@ -22,6 +22,7 @@ class BrokerOrder:
     limit_price: Decimal | None
     tif: TimeInForce
     currency: str
+    sec_type: str = "STK"  # "CASH" for USD.CAD forex (money manager only)
 
 
 @dataclass(frozen=True)
