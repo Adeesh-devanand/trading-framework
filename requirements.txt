@@ -1,4 +1,3 @@
 nautilus_trader[ib]==1.231.0
 pyarrow
-ib_async==2.1.0
 boto3

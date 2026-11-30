@@ -109,7 +109,8 @@ sudo bash deploy/checks/check_firewall.sh      # must print "0 failed"
 ```
 
 Later deploys: `bash deploy/host/deploy.sh origin/main`. Run the gateway check as root
-(`sudo /opt/trading-framework/current/.venv/bin/python deploy/checks/check_gateway.py`): `ubuntu` can no
+(`sudo /opt/ibkr-data/venv/bin/python deploy/checks/check_gateway.py`; `ib_async` lives only in that
+env, because its `tzdata<2026` pin cannot be installed next to `nautilus_trader`): `ubuntu` can no
 longer reach 4002. Discord tools run as `bots`, for example
 `sudo -u bots python3 /opt/trading-framework/current/ingest/discord/gapfill.py`.
 
