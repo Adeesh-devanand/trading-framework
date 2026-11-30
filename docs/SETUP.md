@@ -70,9 +70,8 @@ No keys. ApeWisdom has no history, so it must be recorded hourly from day one.
 
 ## Discord (alt account, read-only)
 
-Code: `ingest/discord/`. The scripts currently expect their working directory at
-`/home/ec2-user/.discord-watch/` (hard-coded `BASE`); they will read it from config when moved into the
-framework.
+Code: `ingest/discord/`. The scripts keep their working directory at `~/.discord-watch/` (`BASE`,
+resolved from the running user's home directory); it will move into the framework config later.
 
 - `poller.py`: live poller. Polls `GET /channels/{id}/messages` every 45 s for the channels in
   `filters.json`, with an honest User-Agent, and appends to `messages.log`. Stops on 401/403 and alerts.
