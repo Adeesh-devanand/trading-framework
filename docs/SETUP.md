@@ -24,8 +24,11 @@ read -rsp "value: " V; echo; aws ssm put-parameter --name /trading/finnhub/key -
 
 ```
 uv venv -p python3.12 .venv
-uv pip install nautilus_trader==2.0.0rc6 pyarrow
+uv pip install -r requirements.txt
 ```
+
+`requirements.txt` pins `nautilus_trader==1.231.0`, the current stable release. Its Linux wheels need
+glibc 2.35 or newer, so use Ubuntu 24.04 (glibc 2.39); Amazon Linux 2023 (glibc 2.34) cannot install it.
 
 Version notes are in ARCHITECTURE.md section 4.
 

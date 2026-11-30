@@ -264,8 +264,10 @@ A rerun with the same commit, config, data and a warm cache must produce identic
 
 ## 4. Engine: NautilusTrader
 
-- Version **2.0.0rc6**, pinned. The 1.x wheels need glibc 2.35 (Amazon Linux 2023 has 2.34); releases
-  after rc6 need Python 3.13. The 2.0 line is a release candidate, so expect API changes and pin exactly.
+- Version **1.231.0** (stable), pinned in `requirements.txt`. Python 3.12-3.14. The Linux wheels need
+  glibc 2.35 or newer, so the trading host runs Ubuntu 24.04; Amazon Linux 2023 (glibc 2.34) cannot
+  install it. The 2.0 line is still a release candidate and is not used.
+- The spike below was first run on 2.0.0rc6 on the KiroCrew box and must be re-checked on 1.231.0.
 - Verified on a real day (2026-11-20, SPY 1-minute bars plus 62 Discord messages as custom data):
   custom data routes to strategies, timers work for virtual "thinking" time, no lookahead was seen,
   and fills and commissions are applied. See `experiments/nt_spike.py`.
@@ -281,8 +283,9 @@ both be logged in to the paper account. The switch moves everything to IB Gatewa
 trading host.
 
 **Phase 0: trading host**
-- New EC2 instance, separate from the KiroCrew box: `t4g.large` (ARM, 8 GB) or similar, 100 GB gp3,
-  Amazon Linux 2023, us-east-2. No agent shell access.
+- New EC2 instance `trading-box`, separate from the KiroCrew box: `t3.large` (x86, 8 GB), 100 GB gp3,
+  Ubuntu 24.04, us-east-2, no inbound ports except SSH from the KiroCrew box's security group.
+  The KiroCrew agent has SSH access during setup; review that before live trading.
 - Instance role: `bedrock:InvokeModel` for the chosen models, `ssm:GetParameter` on the framework's
   parameters, S3 write to the backup bucket. Nothing else.
 - Secrets in SSM Parameter Store (SecureString): IBKR paper username and password, Alpaca key and
