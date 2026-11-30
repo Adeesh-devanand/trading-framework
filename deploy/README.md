@@ -48,7 +48,7 @@ Where each command runs is marked:
 5. **HOST**: clone the repo as `trader`:
 
    ```
-   sudo -u trader git clone git@github.com:Adeesh-devanand/trading-framwork.git /opt/trading-framework
+   sudo -u trader git clone git@github.com:Adeesh-devanand/trading-framework.git /opt/trading-framework
    ```
 
 ## Phase 1: install IB Gateway (paper)
