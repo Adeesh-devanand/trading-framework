@@ -1,4 +1,4 @@
-"""Spike: can NautilusTrader 2.0 drive an LLM-style bot with a busy/queue + virtual latency model?
+"""Spike: can NautilusTrader 1.231 (stable) drive an LLM-style bot with a busy/queue + virtual latency model?
 
 Data: real SPY 1-min bars (Alpaca SIP, raw) for 2026-11-20 + real Discord messages that day.
 Bot: when idle and a Discord message arrives, it "thinks" for THINK_S virtual seconds.
@@ -12,14 +12,18 @@ import urllib.request
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
-from nautilus_trader.backtest import BacktestEngine, BacktestEngineConfig
-from nautilus_trader.model import (
-    AccountType, Bar, BarType, Currency, CustomData, DataType, Equity, InstrumentId,
-    Money, OmsType, OrderSide, Price, Quantity, Symbol, Venue, register_custom_data_class,
-)
+from nautilus_trader.backtest.engine import BacktestEngine
+from nautilus_trader.backtest.models import FixedFeeModel, OneTickSlippageFillModel
+from nautilus_trader.config import BacktestEngineConfig, LoggingConfig
+from nautilus_trader.core.data import Data
+from nautilus_trader.model.currencies import USD
 from nautilus_trader.model.custom import customdataclass
-from nautilus_trader.trading import Strategy
-from nautilus_trader.execution import FixedFeeModel, OneTickSlippageFillModel
+from nautilus_trader.model.data import Bar, BarType, CustomData, DataType
+from nautilus_trader.model.enums import AccountType, OmsType, OrderSide
+from nautilus_trader.model.identifiers import ClientId, InstrumentId, Symbol, Venue
+from nautilus_trader.model.instruments import Equity
+from nautilus_trader.model.objects import Money, Price, Quantity
+from nautilus_trader.trading.strategy import Strategy
 
 DAY = "2026-11-20"
 THINK_S = 90
@@ -49,18 +53,18 @@ print(f"bars={len(raw_bars)} discord_msgs_in_session={len(msgs)}")
 
 
 @customdataclass
-class DiscordMsg:
+class DiscordMsg(Data):
     author: str = ""
     channel: str = ""
     content: str = ""
 
 
-register_custom_data_class(DiscordMsg)
-DISCORD = DataType("DiscordMsg")
+DISCORD = DataType(DiscordMsg)
+DISCORD_CLIENT = ClientId("DISCORD")
 
 VENUE = Venue("SIM")
 SPY = InstrumentId.from_str("SPY.SIM")
-inst = Equity(SPY, Symbol("SPY"), Currency.from_str("USD"), 2, Price.from_str("0.01"), 0, 0)
+inst = Equity(SPY, Symbol("SPY"), USD, 2, Price.from_str("0.01"), Quantity.from_int(1), 0, 0)
 BT = BarType.from_str("SPY.SIM-1-MINUTE-LAST-EXTERNAL")
 
 bars = []
@@ -90,7 +94,7 @@ class LlmBotHarness(Strategy):
 
     def on_start(self):
         self.subscribe_bars(BT)
-        self.subscribe_data(DISCORD)
+        self.subscribe_data(DISCORD, client_id=DISCORD_CLIENT)
 
     def _check(self, ts_init):
         if ts_init > self.clock.timestamp_ns():
@@ -129,13 +133,13 @@ class LlmBotHarness(Strategy):
         self.fills.append((event.ts_event, float(event.last_px)))
 
 
-engine = BacktestEngine(BacktestEngineConfig())
+engine = BacktestEngine(BacktestEngineConfig(logging=LoggingConfig(log_level="ERROR")))
 engine.add_venue(VENUE, OmsType.NETTING, AccountType.CASH, [Money.from_str("100000 USD")],
                  bar_adaptive_high_low_ordering=True, fee_model=FixedFeeModel(Money.from_str("1.00 USD")),
                  fill_model=OneTickSlippageFillModel())
 engine.add_instrument(inst)
 engine.add_data(bars)
-engine.add_data(events)
+engine.add_data(events, client_id=DISCORD_CLIENT)
 bot = LlmBotHarness()
 engine.add_strategy(bot)
 engine.run()
