@@ -1,0 +1,18 @@
+[Unit]
+Description=Read-only IBKR data broker (TWS API, paper only) on 127.0.0.1:5001
+After=network-online.target ib-gateway.service
+Wants=network-online.target
+
+[Service]
+User=ibkr-ro
+Group=ibkr-ro
+ExecStart=/opt/ibkr-ro/venv/bin/python /opt/ibkr-ro/broker.py
+Restart=always
+RestartSec=10
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target
