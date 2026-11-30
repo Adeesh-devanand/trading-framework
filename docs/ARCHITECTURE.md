@@ -32,7 +32,7 @@ Status: design, 2026-11-30. Nothing below is implemented yet except where marked
  RAW STREAMS      bars, corporate actions, Discord, news, SEC, Reddit attention, FX
                   stored unchanged, append-only (Parquet)
       |
- PREPROCESSORS    aggregates (M5/daily/weekly bars), indicators, pairings,
+ PREPROCESSORS    aggregates (daily/weekly bars), indicators, pairings,
                   market gate, scanner, Discord digests, news screening and summaries
                   output stamped with the time it was produced
       |
@@ -101,7 +101,8 @@ or never existed: Finnhub news (free tier keeps about one year), ApeWisdom (no h
 
 | stream | source | history | notes |
 |---|---|---|---|
-| `bars.1m`, `bars.1d` | Alpaca SIP, `adjustment=raw` | 2016+ | includes delisted symbols; 10,000 bars per call, 200 calls/min |
+| `bars.1m`, `bars.5m`, `bars.1d` | Alpaca SIP, `adjustment=raw` | 2016+ | includes delisted symbols; 10,000 bars per call, 200 calls/min |
+| `bars.5m` (live) | IBKR via IB Gateway | recorded from go-live | 5-minute bars as seen live; compared with Alpaca (section 3.4) |
 | `corporate_actions` | Alpaca | 2016+ | splits and dividends, applied on their dates |
 | `discord.messages` | Discord alt account | 2025-11-28+ | **exists** (ingest/discord); threads skipped by decision |
 | `news.finnhub` | Finnhub company-news | ~1 year, sliding | fetch one day per call (about 250 items max per call); noisy |
@@ -165,8 +166,13 @@ class Context:
 - `Schedule` uses the NYSE trading calendar (holidays, half days) in America/New_York.
 - A bot wakes, reads, decides, places orders, and returns. The finest V1 schedule is every M5 bar close
   (09:35 to 16:00 ET), for example `Schedule.every_bar("5m", start="10:00", end="15:55")`.
-- **M5 bars** are a deterministic preprocessor output (`bars.5m`) built from `bars.1m`, visible at the
-  bar's close. Intraday bots read M5; execution still runs on 1-minute bars (section 3.6).
+- **M5 bars** are a raw stream (`bars.5m`), visible at the bar's close. Live they come from IBKR's
+  5-minute bars (TWS `reqHistoricalData` with `keepUpToDate`); backfill comes from Alpaca's 5-minute
+  bars. Intraday bots read M5; execution still runs on 1-minute bars (section 3.6).
+- **Provider check.** IBKR and Alpaca build bars from different trade feeds, so a backtest on Alpaca
+  bars and a live run on IBKR bars can see slightly different highs, lows and volume. Record IBKR's
+  live `bars.5m` from the start and compare it with Alpaca's for the same days before trusting
+  thresholds tuned on Alpaca history (for example RVOL).
 - **Slow turns.** A turn that uses the LLM can outlast one M5 bar. Each bot's wakes run one at a time:
   if a turn is still running when the next wake is due, that wake is skipped (its events stay in the
   queue for the next turn) and the skip is logged. Live, the turn's wall time decides this; in a
@@ -187,11 +193,13 @@ fees, and a borrow-fee accrual for shorts.
 **Invariants, checked after every fill and at every reconciliation:**
 - The sum of all bots' positions in a symbol equals IBKR's position in that symbol.
 - A bot can only sell shares it owns, or open a short within its own limits. It can never close another
-  bot's position. Two bots may hold the same symbol in opposite directions; IBKR will show the net.
+  bot's position. With `one_bot_per_symbol` off, two bots may hold the same symbol in opposite
+  directions; IBKR will show the net.
 - A mismatch halts new orders for the affected symbol and raises an alert.
 
 **Per-bot limits** (values are configuration, not decided here): allocated capital, max order notional,
-max position size, max gross and net exposure, max short exposure, orders per day, open orders.
+max position size, max gross and net exposure, max short exposure, orders per day, open orders, and
+the daily-loss trip level for the circuit breaker below.
 Account-wide: the HALT switch, which stops all new orders, and an append-only audit log of every request.
 
 **Shorting.** Live: check IBKR's shortable-shares data before a short. Backtest: assume S&P 500 stocks
