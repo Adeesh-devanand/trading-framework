@@ -481,8 +481,8 @@ everyone else, including `ec2-user` and every agent. A second rule dropped port 
 
 **Users on trading-box**
 - `ubuntu`: admin, for Adeesh over SSM. The only user with sudo or in the `docker` group.
-- `broker`: runs the account layer as a systemd service. The only non-root user the firewall lets
-  reach the gateway. Owns the audit log and HALT file directory (`/var/lib/trading/account/`, mode 0750).
+- `broker`: runs the account layer as a systemd service. With `ibkr-data`, the only non-root user the
+  firewall lets reach the gateway. Owns the audit log and HALT file directory (`/var/lib/trading/account/`, mode 0750).
   No sudo, no Docker, no login shell.
 - `bots`: runs the framework's bot runner, the preprocessors and the data recorders. Trades only
   through `broker`'s local API (a Unix socket in `/run/trading/`, group `bots`). Reads the data store,
@@ -491,34 +491,51 @@ everyone else, including `ec2-user` and every agent. A second rule dropped port 
   access to logs, the audit log and `runs/`; can run the read-only check scripts. Cannot write code,
   config or state, cannot reach the gateway, no sudo. Deploys happen only through a git pull or deploy
   script Adeesh runs as `ubuntu`.
+- `ibkr-data`: runs the read-only data broker (`deploy/ibkr-data/`, 127.0.0.1:5001) that the IBKR
+  analyst calls. It connects with `readonly=True` and refuses non-paper accounts, so the firewall lets it
+  reach 4002. The analyst itself needs no gateway access.
 - `ibgateway` (uid 1000 inside the container): unchanged. The password file stays mode 0400 owned by
   uid 1000 under the root-only `/etc/trading/`.
 - Secrets: the HALT file can be created by `ubuntu` or `broker`; the Discord token belongs to `bots`;
   Bedrock goes through the instance role, so no key on disk.
 
-Today agents SSH in as `ubuntu`, which has passwordless sudo and Docker, so they could edit bots,
-turn the firewall off or run commands in the container. Moving agents to `observer` is the step that
-closes that, and it happens before Phase 3.
+Agents still SSH in as `ubuntu`, which has passwordless sudo and Docker, so they could edit bots,
+turn the firewall off or run commands in the container. `observer` already has the KiroCrew box's key;
+removing that key from `ubuntu` is the step that closes this, and it happens before Phase 3.
 
 **Firewall** (iptables, applied by `trading-firewall.service` before `ib-gateway.service` starts,
 because Ubuntu does not restore iptables rules on boot)
 - Clients connect to `127.0.0.1:4002`; Docker's root-owned `docker-proxy` relays to the container's
   port 4004. Rule 1, in `OUTPUT`: a new TCP connection to a local address on port 4002 is accepted only
-  from uid 0 and `broker`, and rejected with a TCP reset otherwise.
+  from uid 0, `broker` and `ibkr-data`, and rejected with a TCP reset otherwise.
 - Rule 2, in `OUTPUT`: the same owner check for connections to the container subnet on port 4004, so
-  nobody can skip the proxy. The compose file pins the network to a fixed subnet (for example
-  `172.30.40.0/29`) so this rule does not break when the container's address changes.
-- Rule 3, in `DOCKER-USER`: drop traffic to the container from anything but the host itself.
+  nobody can skip the proxy. The compose file pins the network to `172.30.40.0/29` so this rule does
+  not break when the container's address changes.
+- Rule 3, in `DOCKER-USER`: drop new forwarded connections into the container subnet (replies to the
+  container's own outbound connections still pass). The host reaches the container without forwarding.
+- The rules live in `/usr/local/sbin/trading-firewall` (from `deploy/host/firewall.sh`). The unit has no
+  stop action, and `ib-gateway.service` requires it, so a failed firewall keeps the gateway down.
 - The published port stays bound to `127.0.0.1`; the security group allows only SSH from the
   KiroCrew box. Port 4002 is never open to the network.
-- Check: `deploy/checks/check_firewall.sh` connects to 4002 as `bots` and `observer` and expects a
-  refusal, and as `broker` and expects the API handshake. Phase 3 runs it.
+- Check: `deploy/checks/check_firewall.sh` completes the API handshake as root, `broker` and
+  `ibkr-data`, expects a reset as `bots`, `observer` and `ubuntu` on both 4002 and the container's 4004,
+  and checks the user separation (no sudo/Docker, who can read the account dir, the Discord token and
+  the journal).
+
+**Live code** sits in `/opt/trading-framework/` (root-owned, read-only to every service user):
+`releases/<sha>/` holds a `git archive` of one commit, `venvs/<hash>/` the Python env for its
+`requirements.txt`, and `current` points at the live release. `deploy/host/deploy.sh <ref>`, run as
+`ubuntu` from `/home/ubuntu/trading-framework`, fetches with the read-only deploy key, adds the release
+and switches `current`; rolling back is the same command with an older commit. Services run from
+`current`, never from a checkout an agent or `ubuntu` can edit.
 
 **Build order**
-1. Create the users and directories; move the Discord poller to `bots`.
-2. Pin the container subnet; add `trading-firewall.service` and the check; verify with the gateway running.
+1. Done 2026-11-30: users and directories (`deploy/host/setup-users.sh`); the Discord poller runs as
+   `bots` from `current` (`deploy/host/move-discord-to-bots.sh`).
+2. Done 2026-11-30: pinned subnet, `trading-firewall.service` (`deploy/host/install-firewall.sh`), the
+   check passing with the gateway running.
 3. Run the account layer as `broker` with its socket API; point the bot runner at the socket.
-4. Create `observer`, give the KiroCrew box's key to it, and remove that key from `ubuntu`.
+4. `observer` exists with the KiroCrew box's key. Left: remove that key from `ubuntu`.
 
 ## 7. Repository layout (target)
 
@@ -526,10 +543,10 @@ because Ubuntu does not restore iptables rules on boot)
 docs/            ARCHITECTURE.md, SETUP.md, proposals/ (designs not yet agreed)
 framework/       clock, events, store, sources, preprocess, queues, bot SDK, account (exists), brokers, llm (exists), agents (exists), runner
 ingest/          data recorders and backfills (Discord exists; news, bars, SEC to come)
-bots/            bots, one package each (out of scope for the framework)
-deploy/          trading host: compose file, systemd units, SSM parameter names, bootstrap script
+bots/            bots, one package each (out of scope for the framework); rdt/ = RDT indicators and judgment packets
+deploy/          trading host: compose file, systemd units, users, firewall, deploy script, checks
 experiments/     probes and spikes
-legacy/          Client Portal brokers, kept until the TWS switch is done
+legacy/          Client Portal brokers (retired by the TWS switch) and the old Kiro trading-desk workflow
 tests/           lookahead guards, account-layer invariants, fill model, reproducibility
 data/, runs/     git-ignored
 ```

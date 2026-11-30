@@ -1,6 +1,6 @@
 [Unit]
 Description=Read-only IBKR data broker (TWS API, paper only) on 127.0.0.1:5001
-After=network-online.target ib-gateway.service
+After=network-online.target ib-gateway.service trading-firewall.service
 Wants=network-online.target
 
 [Service]

@@ -22,7 +22,7 @@ from collections import defaultdict
 BASE = os.path.expanduser("~/.discord-watch")
 SRC = f"{BASE}/history.jsonl"
 OUT = f"{BASE}/ledger.json"
-IBKR_READ = os.path.expanduser("~/workplace/ibkr-gateway/ibkr_read.py")
+IBKR_READ = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "legacy", "clientportal", "ibkr_read.py")
 AUTHORS = {"*HariSeldon*", "chinchillagrilla"}
 
 T = r"\$?([A-Z]{1,5})\b"

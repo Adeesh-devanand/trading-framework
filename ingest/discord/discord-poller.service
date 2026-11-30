@@ -1,18 +1,22 @@
 [Unit]
-Description=Read-only Discord poller (alt account) writing ~/.discord-watch/history.jsonl
-After=network-online.target
+Description=Read-only Discord poller (alt account) writing /home/bots/.discord-watch/history.jsonl
+After=network-online.target trading-firewall.service
 Wants=network-online.target
 StartLimitIntervalSec=3600
 StartLimitBurst=5
 
 [Service]
-User=ubuntu
-WorkingDirectory=/home/ubuntu/trading-framework
-ExecStart=/usr/bin/python3 /home/ubuntu/trading-framework/ingest/discord/poller.py
+User=bots
+Group=bots
+WorkingDirectory=/opt/trading-framework/current
+ExecStart=/usr/bin/python3 /opt/trading-framework/current/ingest/discord/poller.py
 Restart=on-failure
 RestartSec=120
-StandardOutput=append:/home/ubuntu/.discord-watch/poller.log
-StandardError=append:/home/ubuntu/.discord-watch/poller.log
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/home/bots/.discord-watch
+PrivateTmp=yes
 
 [Install]
 WantedBy=multi-user.target

@@ -8,15 +8,19 @@ import urllib.request
 from datetime import date, datetime, timezone
 from zoneinfo import ZoneInfo
 
-ROOT = os.path.expanduser("~/workplace/trading-desk")
+CONFIG = os.path.join(os.path.dirname(os.path.abspath(__file__)), "config.json")
+ROOT = os.environ.get("NEWS_DATA_DIR", os.path.expanduser("~/.local/share/trading-framework/news"))
 CACHE = os.path.join(ROOT, "cache")
 STATE = os.path.join(ROOT, "state")
 ET = ZoneInfo("America/New_York")
 
 
 def load_config():
-    with open(os.path.join(ROOT, "config.json")) as f:
-        return json.load(f)
+    with open(CONFIG) as f:
+        cfg = json.load(f)
+    if cfg.get("finnhub_key_file"):
+        cfg["finnhub_key_file"] = os.path.expanduser(cfg["finnhub_key_file"])
+    return cfg
 
 
 def get_json(url, headers=None, timeout=30, ttl=0):

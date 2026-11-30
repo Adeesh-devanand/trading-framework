@@ -4,7 +4,7 @@ from contextlib import redirect_stdout
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit, parse_qs
 
-GW = os.path.expanduser("~/workplace/ibkr-gateway")
+GW = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "legacy", "clientportal")
 STUB_PORT, BROKER_PORT = 5098, 5097
 SEEN = []
 STATE = {"accounts": [{"accountId": "U1234567"}]}   # start as a LIVE account

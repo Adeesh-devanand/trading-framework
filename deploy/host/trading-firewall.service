@@ -1,0 +1,13 @@
+[Unit]
+Description=Trading firewall: only root, broker and ibkr-data reach the IB Gateway API
+After=docker.service
+Wants=docker.service
+Before=ib-gateway.service ibkr-data.service discord-poller.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/trading-firewall
+
+[Install]
+WantedBy=multi-user.target
