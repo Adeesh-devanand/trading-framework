@@ -1,0 +1,18 @@
+[Unit]
+Description=Read-only Discord poller (alt account) writing ~/.discord-watch/history.jsonl
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=3600
+StartLimitBurst=5
+
+[Service]
+User=ubuntu
+WorkingDirectory=/home/ubuntu/trading-framework
+ExecStart=/usr/bin/python3 /home/ubuntu/trading-framework/ingest/discord/poller.py
+Restart=on-failure
+RestartSec=120
+StandardOutput=append:/home/ubuntu/.discord-watch/poller.log
+StandardError=append:/home/ubuntu/.discord-watch/poller.log
+
+[Install]
+WantedBy=multi-user.target

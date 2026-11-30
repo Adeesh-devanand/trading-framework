@@ -24,6 +24,8 @@ USER_AGENT = "discord-watch/0.1 (personal read-only poller)"
 POLL_SECS = 45
 GAP_SECS = 3
 STATE = f"{BASE}/state.json"
+HISTORY = f"{BASE}/history.jsonl"
+STOPPED = f"{BASE}/STOPPED"
 # Messages now reach the Discord Desk chat through the feeder cron
 # (~/.kiro/crew/crons/discord_desk.py), which reads messages.log. The hook is
 # kept only for the "poller stopped" alert.
@@ -98,6 +100,19 @@ def matches(msg, filters):
     return any(k in text for k in keywords)
 
 
+def append_history(msg, name):
+    """Append the message to history.jsonl in the backfill record format (the backtest's raw stream)."""
+    a = msg["author"]
+    rec = {"channel": name, "id": msg["id"], "ts": msg["timestamp"], "author_id": a["id"],
+           "author": a.get("global_name") or a["username"], "content": msg.get("content") or ""}
+    if msg.get("attachments"):
+        rec["attachments"] = [{"url": x.get("url"), "name": x.get("filename")} for x in msg["attachments"]]
+    if msg.get("message_reference"):
+        rec["reply_to"] = msg["message_reference"].get("message_id")
+    with open(HISTORY, "a") as f:
+        f.write(json.dumps(rec) + "\n")
+
+
 def save_state(state):
     tmp = STATE + ".tmp"
     with open(tmp, "w") as f:
@@ -130,6 +145,7 @@ def run():
             msgs = discord_get(f"/channels/{cid}/messages?after={state[cid]}&limit=50", token)
             for msg in sorted(msgs, key=lambda m: int(m["id"])):
                 state[cid] = msg["id"]
+                append_history(msg, names[cid])
                 if matches(msg, filters):
                     author = msg["author"].get("global_name") or msg["author"]["username"]
                     text = f"[{names[cid]}] {author}: {msg.get('content') or '(no text)'}"
@@ -149,11 +165,20 @@ def run():
 
 
 if __name__ == "__main__":
+    # A 401/403 means the token is refused: record it, alert if a hook is reachable, and exit 0 so
+    # systemd (Restart=on-failure) does not keep retrying a refused token. Remove STOPPED to restart.
+    if os.path.exists(STOPPED):
+        raise SystemExit(f"not starting: {STOPPED} exists")
     try:
         run()
     except Stop as exc:
-        hook = load_json(f"{BASE}/webhook.json", None)
         note = f"discord-watch stopped: {exc}. The alt's token may be invalid or banned."
         print(note, flush=True)
+        with open(STOPPED, "w") as f:
+            f.write(note + "\n")
+        hook = load_json(f"{BASE}/webhook.json", None)
         if hook:
-            post_hook(note, hook)
+            try:
+                post_hook(note, hook)
+            except Exception as err:
+                print("alert hook unreachable:", err, flush=True)
