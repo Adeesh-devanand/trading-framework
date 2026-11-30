@@ -236,6 +236,16 @@ llm.call(backend="bedrock", model="anthropic.claude-haiku-5-5", prompt_id="news-
 - Bedrock batch inference (about half price) suits the first run of a new prompt version over a backtest.
 - The model is a config value on each bot or preprocessor. Model choice is tuning, done later.
 
+**Exists** (`framework/llm/`, tests in `tests/test_llm.py`): the Bedrock backend over Converse with
+retries on throttling, structured output through one forced tool, an optional prompt-cache point after
+the system prompt, the SQLite cache per backend and model, the three modes, a token budget, and cost
+per call from the AWS price list (`framework/llm/models.py`). Model aliases: `haiku-4.5`, `sonnet-4.6`
+(callable now), `haiku-5.5`, `sonnet-5.5` (held by AWS for this account, support case open).
+`LLM.step()` runs one turn of a tool-using conversation, cached on the whole conversation so far.
+`framework/agents/analyst.py` is the IBKR analyst: a tool-use loop over the read-only data broker
+(`deploy/ibkr-data/`, 127.0.0.1:5001 on the trading host, TWS client id 41, paper accounts only).
+Not built yet: the Jev backend, batch inference.
+
 ### 3.8 Run modes and speed
 
 - `backtest`: events replayed as fast as possible.
