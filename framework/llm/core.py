@@ -41,6 +41,8 @@ class LLMResult:
     key: str
     model: str
     stop_reason: str | None
+    content: list = field(default_factory=list)  # raw Converse content blocks of the reply
+    tool_uses: list = field(default_factory=list)  # [{"id", "name", "input"}]
 
 
 @dataclass
@@ -118,6 +120,39 @@ class LLM:
         m = resolve(model)
         params = dict(params or {})
         key = cache_key(backend, m.model_id, prompt_id, prompt_version, system, user, params, output_schema)
+
+        def build(be):
+            return be.build_request(m.model_id, system, user, params, output_schema, cache_system)
+
+        def check(resp):
+            if output_schema is not None:
+                if resp["data"] is None:
+                    raise SchemaError(f"{prompt_id}: model returned no structured output")
+                validate(resp["data"], output_schema)
+
+        return self._run(backend, m, prompt_id, prompt_version, key, build, check)
+
+    def step(self, *, backend: str, model: str, prompt_id: str, prompt_version: int, messages: list,
+             system: str = "", tools: list | None = None, tool_choice: dict | None = None,
+             params: dict | None = None, cache_system: bool = False) -> LLMResult:
+        """One turn of a multi-turn, tool-using conversation (Converse message format).
+
+        The cache key covers the whole conversation so far, tool results included, so a replayed
+        agent run hits the cache only while every tool returns what it returned before.
+        """
+        m = resolve(model)
+        params = dict(params or {})
+        convo = json.dumps({"messages": messages, "tools": tools, "tool_choice": tool_choice},
+                           sort_keys=True, separators=(",", ":"), ensure_ascii=False, default=str)
+        key = cache_key(backend, m.model_id, prompt_id, prompt_version, system, convo, params, None)
+
+        def build(be):
+            return be.build_messages_request(m.model_id, system, messages, params, tools, tool_choice,
+                                             cache_system)
+
+        return self._run(backend, m, prompt_id, prompt_version, key, build, lambda resp: None)
+
+    def _run(self, backend, m, prompt_id, prompt_version, key, build, check) -> LLMResult:
         per = self.stats.by_prompt.setdefault(f"{prompt_id}@v{prompt_version}", {"hits": 0, "misses": 0})
 
         if self.mode != "live":
@@ -133,12 +168,9 @@ class LLM:
             raise BudgetExceeded(f"token budget {self.token_budget} spent ({self.stats.tokens})")
 
         be = self._backend(backend)
-        request = be.build_request(m.model_id, system, user, params, output_schema, cache_system)
+        request = build(be)
         resp = be.converse(request)
-        if output_schema is not None:
-            if resp["data"] is None:
-                raise SchemaError(f"{prompt_id}: model returned no structured output")
-            validate(resp["data"], output_schema)
+        check(resp)
 
         cost = cost_usd(m, resp["usage"])
         self.cache.put(backend, m.alias, key, prompt_id, prompt_version, request, resp, cost)
@@ -153,4 +185,5 @@ class LLM:
     def _result(r: dict, alias: str, key: str, cached: bool) -> LLMResult:
         return LLMResult(text=r["text"], data=r["data"], usage=r["usage"], cost_usd=r["cost_usd"],
                          latency_ms=r["latency_ms"], cached=cached, key=key, model=alias,
-                         stop_reason=r.get("stop_reason"))
+                         stop_reason=r.get("stop_reason"), content=r.get("content", []),
+                         tool_uses=r.get("tool_uses", []))

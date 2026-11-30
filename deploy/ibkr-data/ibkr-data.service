@@ -4,9 +4,9 @@ After=network-online.target ib-gateway.service
 Wants=network-online.target
 
 [Service]
-User=ibkr-ro
-Group=ibkr-ro
-ExecStart=/opt/ibkr-ro/venv/bin/python /opt/ibkr-ro/broker.py
+User=ibkr-data
+Group=ibkr-data
+ExecStart=/opt/ibkr-data/venv/bin/python /opt/ibkr-data/broker.py
 Restart=always
 RestartSec=10
 NoNewPrivileges=yes

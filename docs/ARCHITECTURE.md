@@ -241,7 +241,10 @@ retries on throttling, structured output through one forced tool, an optional pr
 the system prompt, the SQLite cache per backend and model, the three modes, a token budget, and cost
 per call from the AWS price list (`framework/llm/models.py`). Model aliases: `haiku-4.5`, `sonnet-4.6`
 (callable now), `haiku-5.5`, `sonnet-5.5` (held by AWS for this account, support case open).
-Not built yet: multi-step tool use, the Jev backend, batch inference.
+`LLM.step()` runs one turn of a tool-using conversation, cached on the whole conversation so far.
+`framework/agents/analyst.py` is the IBKR analyst: a tool-use loop over the read-only data broker
+(`deploy/ibkr-data/`, 127.0.0.1:5001 on the trading host, TWS client id 41, paper accounts only).
+Not built yet: the Jev backend, batch inference.
 
 ### 3.8 Run modes and speed
 

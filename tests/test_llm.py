@@ -1,3 +1,4 @@
+import copy
 import tempfile
 import unittest
 
@@ -26,7 +27,7 @@ class FakeClient:
         self.requests = []
 
     def converse(self, **req):
-        self.requests.append(req)
+        self.requests.append(copy.deepcopy(req))
         r = self.replies.pop(0)
         if isinstance(r, Exception):
             raise r

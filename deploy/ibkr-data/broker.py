@@ -243,7 +243,7 @@ class Handler(BaseHTTPRequestHandler):
 def main():
     srv = HTTPServer((HOST, PORT), Handler)
     srv.timeout = 1.0
-    print(f"ibkr-ro broker on {HOST}:{PORT}, gateway {GW_HOST}:{GW_PORT}, client id {CLIENT_ID}", flush=True)
+    print(f"ibkr-data broker on {HOST}:{PORT}, gateway {GW_HOST}:{GW_PORT}, client id {CLIENT_ID}", flush=True)
     while True:
         srv.handle_request()
         if ib.isConnected():

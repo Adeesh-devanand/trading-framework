@@ -44,12 +44,23 @@ class BedrockBackend:
 
     def build_request(self, model_id: str, system: str, user: str, params: dict,
                       output_schema: dict | None, cache_system: bool) -> dict:
+        tools, choice = None, None
+        if output_schema is not None:
+            tools = [{"name": _TOOL, "description": "Return the answer in exactly this structure.",
+                      "input_schema": output_schema}]
+            choice = {"tool": {"name": _TOOL}}
+        return self.build_messages_request(model_id, system, [{"role": "user", "content": [{"text": user}]}],
+                                           params, tools, choice, cache_system)
+
+    def build_messages_request(self, model_id: str, system: str, messages: list, params: dict,
+                               tools: list | None, tool_choice: dict | None, cache_system: bool) -> dict:
+        """tools: [{"name", "description", "input_schema"}]; tool_choice: Converse toolChoice or None (auto)."""
         sys_blocks: list[dict] = [{"text": system}] if system else []
         if cache_system and sys_blocks:
             sys_blocks.append({"cachePoint": {"type": "default"}})
         req = {
             "modelId": model_id,
-            "messages": [{"role": "user", "content": [{"text": user}]}],
+            "messages": messages,
             "inferenceConfig": {
                 "maxTokens": int(params.get("max_tokens", 2048)),
                 "temperature": float(params.get("temperature", 0.0)),
@@ -57,15 +68,12 @@ class BedrockBackend:
         }
         if sys_blocks:
             req["system"] = sys_blocks
-        if output_schema is not None:
-            req["toolConfig"] = {
-                "tools": [{"toolSpec": {
-                    "name": _TOOL,
-                    "description": "Return the answer in exactly this structure.",
-                    "inputSchema": {"json": output_schema},
-                }}],
-                "toolChoice": {"tool": {"name": _TOOL}},
-            }
+        if tools:
+            req["toolConfig"] = {"tools": [{"toolSpec": {
+                "name": t["name"], "description": t["description"],
+                "inputSchema": {"json": t["input_schema"]}}} for t in tools]}
+            if tool_choice:
+                req["toolConfig"]["toolChoice"] = tool_choice
         return req
 
     def converse(self, request: dict) -> dict:
@@ -89,11 +97,15 @@ class BedrockBackend:
     def _parse(raw: dict, latency_ms: int) -> dict:
         blocks = raw.get("output", {}).get("message", {}).get("content", [])
         text = "".join(b["text"] for b in blocks if "text" in b)
-        data = next((b["toolUse"]["input"] for b in blocks if "toolUse" in b), None)
+        tool_uses = [{"id": b["toolUse"]["toolUseId"], "name": b["toolUse"]["name"], "input": b["toolUse"]["input"]}
+                     for b in blocks if "toolUse" in b]
+        data = tool_uses[0]["input"] if tool_uses else None
         u = raw.get("usage", {})
         return {
             "text": text,
             "data": data,
+            "content": blocks,
+            "tool_uses": tool_uses,
             "stop_reason": raw.get("stopReason"),
             "latency_ms": int(raw.get("metrics", {}).get("latencyMs", latency_ms)),
             "usage": {
