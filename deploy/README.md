@@ -28,7 +28,9 @@ Where each command runs:
   is `no` and IBC set the Read-Only API checkbox to false. A what-if SPY limit order was accepted
   (margin and commission estimate returned, nothing placed). Until the account layer exists, any process
   on trading-box that connects to 127.0.0.1:4002 can place paper orders with no caps or HALT.
-- Phase 3 order tests: wait for the account layer.
+- Host hardening done (2026-11-30): `broker`, `bots`, `observer` users; firewall on 4002/4004; code in
+  `/opt/trading-framework/current`; Discord poller runs as `bots`. See "Trading host" below.
+- Phase 3 order tests: wait for the account layer's live broker and socket API.
 
 ## Phase 1: install IB Gateway (no login yet)
 
@@ -36,7 +38,7 @@ Where each command runs:
 
    ```
    sudo bash deploy/ib-gateway/install.sh
-   .venv/bin/pip install -r requirements.txt        # adds ib_async for the check
+   .venv/bin/pip install -r requirements.txt        # (2026-11-30: ib_async now only in /opt/ibkr-data/venv)
    ```
 
    Pulls `ghcr.io/gnzsnz/ib-gateway:10.50.1h` (stable channel, IBC 3.24.2), installs the compose file
@@ -85,12 +87,32 @@ Where each command runs:
 
 ## Phase 3: orders on paper (after the account layer exists)
 
-Waits for the framework's account layer (ARCHITECTURE.md 3.5), so that every order goes through
-per-bot limits, HALT and the audit log. Then:
+Waits for the framework's account layer (ARCHITECTURE.md 3.5) and the users and firewall
+(ARCHITECTURE.md section 6), so that every order goes through per-bot limits, HALT and the audit log
+and nothing else can reach port 4002. Write access is already on (see Status). Then:
 
-- **WSL**: `aws ssm put-parameter --name /trading/ibkr/read_only --type String --value no --overwrite --region us-east-2 --profile vetra-admin`
-- **BOX**: `sudo systemctl restart ib-gateway`
-- Run the order tests in ARCHITECTURE.md section 5, Phase 3.
+- Run the order tests in ARCHITECTURE.md section 5, Phase 3, including the firewall check.
+
+## Trading host: users, firewall, live code
+
+One-time, as `ubuntu` on trading-box, from `/home/ubuntu/trading-framework` at the commit to deploy:
+
+```
+sudo bash deploy/host/setup-users.sh          # broker, bots, observer, /var/lib/trading/*
+sudo bash deploy/host/move-discord-to-bots.sh  # ~/.discord-watch -> /home/bots (stops the poller)
+bash deploy/host/deploy.sh <ref>               # code to /opt/trading-framework/current, poller unit
+sudo systemctl enable --now discord-poller.service
+sudo bash deploy/host/install-firewall.sh      # rules now and at every boot
+sudo bash deploy/ib-gateway/install.sh && sudo systemctl restart ib-gateway   # pinned subnet
+sudo install -m 0644 deploy/ibkr-data/ibkr-data.service /etc/systemd/system/ && sudo systemctl daemon-reload
+sudo bash deploy/checks/check_firewall.sh      # must print "0 failed"
+```
+
+Later deploys: `bash deploy/host/deploy.sh origin/main`. Run the gateway check as root
+(`sudo /opt/ibkr-data/venv/bin/python deploy/checks/check_gateway.py`; `ib_async` lives only in that
+env, because its `tzdata<2026` pin cannot be installed next to `nautilus_trader`): `ubuntu` can no
+longer reach 4002. Discord tools run as `bots`, for example
+`sudo -u bots python3 /opt/trading-framework/current/ingest/discord/gapfill.py`.
 
 ## Rollback
 
@@ -107,5 +129,9 @@ per-bot limits, HALT and the audit log. Then:
   which systemd's PATH lacks.
 - `ib-gateway/ib-gateway.service`: runs `docker compose up` after the loader.
 - `ib-gateway/install.sh`: copies the three files to root-owned locations and pulls the image.
-- `checks/check_gateway.py`: Phase 2 read-only check.
+- `checks/check_gateway.py`: Phase 2 read-only check (run as root since the firewall).
+- `checks/check_firewall.sh`: firewall and user-separation check.
+- `host/setup-users.sh`, `host/move-discord-to-bots.sh`: users, directories, the poller's data.
+- `host/firewall.sh`, `host/trading-firewall.service`, `host/install-firewall.sh`: the firewall.
+- `host/deploy.sh`: puts a commit in `/opt/trading-framework/releases/` and switches `current`.
 - `kirocrew-box/cutover.sh`, `kirocrew-box/rollback.sh`: stop or restart Client Portal on the KiroCrew box.

@@ -1,0 +1,18 @@
+{
+  "sec_user_agent": "trading-desk personal research yorox579@gmail.com",
+  "finnhub_key_file": "~/.trading-desk-secrets/finnhub.key",
+  "benchmark": {"symbol": "SPY", "conid": 756733},
+  "horizons_days": [5, 21, 63],
+  "news_days": 14,
+  "max_headlines": 20,
+  "risk": {
+    "risk_per_trade_pct": 0.005,
+    "max_position_pct": 0.05,
+    "stop_atr_mult": 2.0,
+    "earnings_blackout_days": 10,
+    "max_vol20": 0.45,
+    "min_trade_pct": 0.005,
+    "max_review_factor": 1.5,
+    "trim_keep": {"high": 0.33, "medium": 0.5, "low": 0.67}
+  }
+}

@@ -22,6 +22,15 @@ import ssl
 import sys
 import time
 import urllib.request
+from datetime import datetime, time as dtime
+from zoneinfo import ZoneInfo
+
+# IBKR North America reset schedule (New York time), from
+# interactivebrokers.com system status: Sun-Fri 00:15-01:45 ET, Sat 00:00-02:00 ET.
+# Padded by 5 minutes each side. No login attempts inside these windows.
+NY = ZoneInfo("America/New_York")
+WINDOW_DAILY = (dtime(0, 10), dtime(1, 50))
+WINDOW_SATURDAY = (dtime(0, 0), dtime(2, 5))
 
 GW = "https://127.0.0.1:5000"
 CREDS = "/etc/ibkr-paper/credentials"
@@ -175,10 +184,19 @@ def paper_only_check():
     return True
 
 
+def in_maintenance_window(now=None):
+    now = now or datetime.now(NY)
+    start, end = WINDOW_SATURDAY if now.weekday() == 5 else WINDOW_DAILY
+    return start <= now.time() < end
+
+
 def main():
     os.makedirs(STATE_DIR, exist_ok=True)
     if os.path.exists(LOCK):
         log("locked, not attempting login: " + open(LOCK).read().strip())
+        return 0
+    if in_maintenance_window():
+        log("inside IBKR's nightly reset window; skipping this check")
         return 0
     if authenticated():
         if not paper_only_check():

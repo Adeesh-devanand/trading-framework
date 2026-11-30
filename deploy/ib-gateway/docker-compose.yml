@@ -25,6 +25,11 @@ services:
       - "127.0.0.1:4002:4004"              # paper API, localhost only; no VNC
     logging:
       driver: journald
+networks:
+  default:                             # pinned: trading-firewall's rules name this subnet
+    ipam:
+      config:
+        - subnet: 172.30.40.0/29
 secrets:
   ibkr_password:
     file: /etc/trading/ibkr_password

@@ -149,7 +149,11 @@ secrets:
    (its permissions boundary blocks it).
 2. Some models must be enabled in the Bedrock console first, and newer ones are often callable only
    through a cross-region inference profile id (`us.` prefix), not the plain model id.
-3. List what your account offers: `aws bedrock list-foundation-models --region us-east-2 --profile vetra-admin --query 'modelSummaries[].modelId' --output text`
+3. Anthropic models need the one-time use-case form per account (Bedrock console, Model access), and
+   each newer model needs its Marketplace offer accepted (`aws bedrock list-foundation-model-agreement-offers`
+   then `create-foundation-model-agreement`). Check with `aws bedrock get-foundation-model-availability`.
+   Smoke test on the trading host: `python3 experiments/smoke_bedrock.py haiku-4.5`.
+4. List what your account offers: `aws bedrock list-foundation-models --region us-east-2 --profile vetra-admin --query 'modelSummaries[].modelId' --output text`
 
 ## Jev (TypeSafe AI)
 

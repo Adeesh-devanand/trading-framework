@@ -1,7 +1,7 @@
 [Unit]
 Description=IB Gateway (paper) in Docker, API on 127.0.0.1:4002
-After=docker.service network-online.target
-Requires=docker.service
+After=docker.service network-online.target trading-firewall.service
+Requires=docker.service trading-firewall.service
 Wants=network-online.target
 
 [Service]
