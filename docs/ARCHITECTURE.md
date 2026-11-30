@@ -11,13 +11,16 @@ The account layer's core (section 3.5) **exists** in `framework/account/`, teste
 
 **V1**
 - Several bots run at the same time on one IBKR account, each with its own virtual sub-account.
-- Bot types in V1 are swing and portfolio bots: they wake once a day or once a week.
-- S&P 500 stocks only, long and short.
-- The same bot code runs in a backtest and live. Backtests replay about one year of data.
+- Bots wake on a schedule as often as every 5 minutes (M5) during regular trading hours. Swing and
+  portfolio bots wake once a day or once a week; intraday bots wake every M5 bar (section 3.4).
+- Intraday trading uses a scanner, a dispatcher and a pool of trade slots (section 3.11).
+- S&P 500 stocks only, long and short. **No options in this iteration**, in backtests or live.
+- The same bot code runs in a backtest and live. Bar-only strategies can replay from 2016; anything
+  that reads news or Discord is limited to about one year (section 3.1).
 
 **Later (not V1)**
-- Day-trading bots (minute-level cadence, events steered into a running turn).
-- Options in backtests. Options may be traded live later, but history with bid/ask is not free.
+- Cadence faster than M5, and events steered into a running turn.
+- Options, in backtests and live. History with bid/ask is not free.
 - Live (real-money) account. V1 trades the paper account only.
 
 **Out of scope for this framework**
@@ -31,7 +34,7 @@ The account layer's core (section 3.5) **exists** in `framework/account/`, teste
                   stored unchanged, append-only (Parquet)
       |
  PREPROCESSORS    aggregates (daily/weekly bars), indicators, pairings,
-                  Discord digests, news screening and summaries
+                  market gate, scanner, Discord digests, news screening and summaries
                   output stamped with the time it was produced
       |
  QUEUES           one named topic per raw or processed stream
@@ -99,7 +102,8 @@ or never existed: Finnhub news (free tier keeps about one year), ApeWisdom (no h
 
 | stream | source | history | notes |
 |---|---|---|---|
-| `bars.1m`, `bars.1d` | Alpaca SIP, `adjustment=raw` | 2016+ | includes delisted symbols; 10,000 bars per call, 200 calls/min |
+| `bars.1m`, `bars.5m`, `bars.1d` | Alpaca SIP, `adjustment=raw` | 2016+ | includes delisted symbols; 10,000 bars per call, 200 calls/min |
+| `bars.5m` (live) | IBKR via IB Gateway | recorded from go-live | 5-minute bars as seen live; compared with Alpaca (section 3.4) |
 | `corporate_actions` | Alpaca | 2016+ | splits and dividends, applied on their dates |
 | `discord.messages` | Discord alt account | 2025-11-28+ | **exists** (ingest/discord); threads skipped by decision |
 | `news.finnhub` | Finnhub company-news | ~1 year, sliding | fetch one day per call (about 250 items max per call); noisy |
@@ -161,8 +165,20 @@ class Context:
 ```
 
 - `Schedule` uses the NYSE trading calendar (holidays, half days) in America/New_York.
-- A bot wakes, reads, decides, places orders, and returns. V1 bots wake at most once a day, so a slow
-  turn never overlaps the next wake-up. (Overlap handling is a V2 concern for day-trading bots.)
+- A bot wakes, reads, decides, places orders, and returns. The finest V1 schedule is every M5 bar close
+  (09:35 to 16:00 ET), for example `Schedule.every_bar("5m", start="10:00", end="15:55")`.
+- **M5 bars** are a raw stream (`bars.5m`), visible at the bar's close. Live they come from IBKR's
+  5-minute bars (TWS `reqHistoricalData` with `keepUpToDate`); backfill comes from Alpaca's 5-minute
+  bars. Intraday bots read M5; execution still runs on 1-minute bars (section 3.6).
+- **Provider check.** IBKR and Alpaca build bars from different trade feeds, so a backtest on Alpaca
+  bars and a live run on IBKR bars can see slightly different highs, lows and volume. Record IBKR's
+  live `bars.5m` from the start and compare it with Alpaca's for the same days before trusting
+  thresholds tuned on Alpaca history (for example RVOL).
+- **Slow turns.** A turn that uses the LLM can outlast one M5 bar. Each bot's wakes run one at a time:
+  if a turn is still running when the next wake is due, that wake is skipped (its events stay in the
+  queue for the next turn) and the skip is logged. Live, the turn's wall time decides this; in a
+  backtest, the turn's virtual thinking time (section 4) decides it, so both behave the same.
+- Orders a turn places are stamped with the time the turn ends, not the time it started.
 - `AsOfData` is the only way to look up history, and it refuses anything after `now`. LLM tools in a
   backtest (for example a research tool) must read through it instead of the live web.
 
@@ -173,8 +189,8 @@ the account layer keeps the truth per bot. **Core exists** in `framework/account
 (`tests/account/` covers every rule below against `FakeBroker`). Not yet built: the NautilusTrader
 backtest broker, the IB Gateway live broker, and the local API the `bots` user calls (section 6).
 
-**Ownership.** Every order id is `<bot_id>-<seq>` (sent to IBKR as `orderRef`), and every fill is
-booked to the bot that owns the order. Bot ids are lowercase letters, digits and `_`, so the prefix is
+**Ownership.** Every order id is `<bot_id>-<seq>`, or `<bot_id>-s<slot>-<seq>` for a slot-pool bot
+(section 3.11). It is sent to IBKR as `orderRef`, and every fill is booked to the bot that owns the order. Bot ids are lowercase letters, digits and `_`, so the prefix is
 unambiguous. Per bot the ledger keeps: cash, signed positions with average-cost basis, realized P&L,
 commissions and borrow fees. A sell by a bot that holds no shares opens a short for that bot; it can
 never reduce another bot's shares. Two bots may hold the same symbol in opposite directions; IBKR shows the net.
@@ -193,7 +209,7 @@ symbol or side does not match its order. The fill is still booked, because it re
 
 **Pre-trade checks** (values are configuration, `BotLimits`): max order notional, max position
 notional, max gross and net exposure, max short exposure (0 = no shorting), orders per New York day,
-open orders, an optional symbol allowlist, and no margin unless allowed (open buys must be covered by
+open orders, an optional symbol allowlist, the daily-loss level (below), and no margin unless allowed (open buys must be covered by
 the bot's cash). Exposure checks are worst case over the bot's open orders: each symbol is checked as if
 all open buys filled and as if all open sells filled. Market orders are priced at the reference price,
 plus a buffer (default 2%) for buys. If any input is missing (no price, shortable lookup failed) the
@@ -203,12 +219,33 @@ order is refused, never guessed. Account-wide: the HALT file stops all new order
 Borrow fees accrue daily at a configurable annual rate on short notional / 360.
 
 **Currency.** Each sub-account has one currency (USD for US stocks) and refuses orders in another.
-The paper account's base currency is CAD; conversion and allocation across currencies are left to
-the money layer, which is out of scope here.
+The paper account's base currency is CAD; conversion and allocation are done only by the money
+manager (below).
 
 **Orders cross, they do not net.** If bot A buys and bot B sells the same symbol at once, both orders go
 to the broker. Internal netting would save commissions but makes fills harder to simulate honestly.
 Phase 3 must test whether IBKR's self-trade prevention rejects or cancels one side.
+
+**Daily-loss circuit breaker.** `BotLimits.max_daily_loss` per bot and `AccountLimits.max_daily_loss`
+for the whole account, in dollars (unset = off). A bot's day P&L is its equity now minus its equity at
+the start of the New York day, less any allocation changes made that day. Equity is cash plus positions
+marked at the latest price, so realized and unrealized losses both count. It is checked after every
+fill and every mark update. A per-bot trip blocks that bot's new orders; an account-wide trip (sum of
+all bots' day P&L) sets HALT. Cancels still go through. The trip is written to the audit log with that
+day's losing fills, and only a human can clear it (`clear_breaker`, not exposed on the bots' API). It is
+a fault detector (stale data, a bug, a misread regime causing a run of losses for one reason), not a
+strategy rule, so its level is set wide enough never to fire on a normal bad day.
+
+**Money manager.** One component under the reserved id `money`, with its own limits and audit records,
+owns money. Only it can:
+- change a bot's allocation, moving cash between the account's unallocated pool and the bot;
+- place CAD.USD forex orders (the account's base currency is CAD);
+- record deposits and withdrawals, which cannot be made through the API, then reallocate after them;
+- block new opening orders account-wide when excess liquidity or margin is thin (`entries_blocked`).
+  Orders that only reduce a position still go through; HALT stops everything.
+
+A trading bot that tries any of these is refused. How capital is split between bots is policy, outside
+the framework.
 
 ```python
 class Account:                                   # framework/account/manager.py
@@ -232,8 +269,8 @@ class Broker(Protocol):                          # framework/account/broker.py
     def is_shortable(self, symbol: str) -> bool: ...
 ```
 
-- **Backtest:** NautilusTrader `BacktestEngine` with its simulated exchange. Bots see daily bars;
-  execution runs on 1-minute bars. An order placed after the close fills in the next session.
+- **Backtest:** NautilusTrader `BacktestEngine` with its simulated exchange. Bots see daily or M5
+  bars; execution runs on 1-minute bars. An order placed after the close fills in the next session.
 - **Fill rule:** NautilusTrader fills a market order at the last completed bar's close plus slippage and
   has no next-bar-open mode (verified in `experiments/nt_spike.py`). We add a fill model: next 1-minute
   bar's open plus configurable slippage, plus IBKR commissions. Limit orders fill only if the bar trades
@@ -294,6 +331,55 @@ A rerun with the same commit, config, data and a warm cache must produce identic
 - SEC values are filtered by filing date, so later restatements do not leak backwards
   (the old `trading-desk` `feeds.py` keeps the latest filed value; it must not be used as-is).
 - Processed events are stamped with their production time.
+- Scanner events (`setups.scored`, section 3.11) carry only features computable at the scan time. The
+  setup evaluator (proposal, `docs/proposals/SCORING.md`) is the one component allowed to read later
+  bars, and it runs after a backtest, outside the replay; its output never feeds back into that run.
+
+### 3.11 Scanner, dispatcher and slot pool
+
+Intraday trading is split into components that find trades and components that manage them.
+
+```
+ bars.5m, bars.1d, ...
+      |
+ MARKET GATE (preprocessor)   -> market.regime    trend up / trend down / chop / dangerous chop
+      |
+ SCANNER (preprocessor)       -> setups.scored    one event per candidate per scan
+      |
+ DISPATCHER (inside the slot-pool bot)
+      |          assigns a passing setup to a free slot, or to a reserve slot if the bar is higher
+ SLOTS 1..N                   one trade each: entry, management, exit
+```
+
+**Market gate.** A deterministic preprocessor that publishes `market.regime` for SPY at each M5 close.
+Its rules are strategy config (not decided here); the framework only fixes the topic and that regime is
+judged separately from any setup, so results can be split by regime.
+
+**Scanner.** A preprocessor, not a bot, so it runs every M5 close with no account and cannot trade.
+- **Watchlist.** It scores a list, not the whole market: a pre-open list built from daily bars, plus
+  intraday additions (live: IBKR scanner hits; backtest: the same rule replayed on stored bars).
+- **Persistence.** It tracks candidates across scans and passes a stock only after its condition
+  (for example relative strength) has held for a configured number of bars.
+- **Output.** One `setups.scored` event per candidate per scan: setup id, symbol, direction, features,
+  regime at the time, score, and the scanner's version. A setup id is stable across scans, so the same
+  stock re-flagged every bar is one setup, not many.
+
+**Slot-pool bot.** One framework bot (one virtual sub-account) that owns N regular slots and M reserve
+slots (V1 default under discussion: 4 + 2). It is a normal `Bot` on an M5 schedule; the dispatcher and
+slots live inside it, so the bot SDK does not change.
+- **Dispatcher.** On each wake it drains `setups.scored` and `market.regime`. A setup that passes the
+  entry threshold goes to a free regular slot. If every regular slot is busy, it goes to a reserve slot
+  only if it passes a higher threshold. Otherwise it is dropped and the drop is logged with its reason.
+- **Slot.** Holds one trade from entry to exit as a state machine: `idle -> entering -> open -> exiting
+  -> idle`. Each wake, each open slot re-reads its stock, SPY and the regime and decides hold, add,
+  partial exit or exit. Exit and add rules are strategy config.
+- **Limits** beyond the per-bot ones in 3.5: positions per sector, and the long/short imbalance of the
+  book. Both are config.
+- **Order ids** carry the slot: `<bot_id>-s<slot>-<seq>`, so fills, P&L and scores can be split per slot.
+- Several slot-pool bots (say intraday and swing) may run side by side, each with its own capital.
+
+**Scoring.** The framework records what is needed to score setups and trade management separately
+(scan events, slot decisions, fills). How they are scored is a proposal: `docs/proposals/SCORING.md`.
 
 ## 4. Engine: NautilusTrader
 
@@ -420,8 +506,8 @@ because Ubuntu does not restore iptables rules on boot)
 ## 7. Repository layout (target)
 
 ```
-docs/            ARCHITECTURE.md, SETUP.md
-framework/       clock, events, store, sources, preprocess, queues, bot SDK, account (exists), brokers, llm, runner
+docs/            ARCHITECTURE.md, SETUP.md, proposals/ (designs not yet agreed)
+framework/       clock, events, store, sources, preprocess, queues, bot SDK, account (exists), brokers, llm (exists), agents (exists), runner
 ingest/          data recorders and backfills (Discord exists; news, bars, SEC to come)
 bots/            bots, one package each (out of scope for the framework)
 deploy/          trading host: compose file, systemd units, SSM parameter names, bootstrap script
@@ -439,4 +525,5 @@ data/, runs/     git-ignored
 - Alpaca news starts 2026-04-29, comes from one provider (fiscal.ai), and lands up to 30 minutes late.
 - Survivorship: prices for delisted names exist in Alpaca, but S&P 500 membership by date must be
   rebuilt (current list plus dated additions and removals) and spot-checked.
-- One year of history is short. Results with fewer than about 30 trades per setup are not evidence.
+- One year of news and Discord history is short. Bar-only strategies should use 2016 onward, which
+  includes the 2022 bear market. Results with fewer than about 30 trades per setup are not evidence.
