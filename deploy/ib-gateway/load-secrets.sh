@@ -23,4 +23,8 @@ printf '%s' "$pass" > /etc/trading/ibkr_password.tmp
 unset user pass
 mv /etc/trading/ib-gateway.env.tmp /etc/trading/ib-gateway.env
 mv /etc/trading/ibkr_password.tmp /etc/trading/ibkr_password
+# The container runs as ibgateway (uid/gid 1000) and reads the file through a bind mount, so it must own
+# it. /etc/trading stays 0700 root, so no host user (uid 1000 is "ubuntu" on the host) can reach it.
+chown "${CONTAINER_UID:-1000}:${CONTAINER_GID:-1000}" /etc/trading/ibkr_password
+chmod 0400 /etc/trading/ibkr_password
 echo "IB Gateway secrets written (READ_ONLY_API=$ro)"

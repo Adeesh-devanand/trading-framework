@@ -17,8 +17,14 @@ Where each command runs:
 
 - Phase 0 done: trading-box exists and has the paper username and password in
   `/trading/ibkr/paper_user` and `/trading/ibkr/paper_password` (SecureString).
-- Phase 1: done when `ib-gateway.service` exists on the box and the image is pulled (see below).
-- Phase 2 and later: not started. The Client Portal gateway on the KiroCrew box still holds the login.
+- Phase 1 done (08:53 UTC): image pulled, files installed under `/opt/ib-gateway/`.
+- Phase 2 done (08:58-09:02 UTC): Client Portal services on the KiroCrew box disabled; IB Gateway logged
+  in to the paper account (Simulated Trading) with the read-only API; `check_gateway.py` passed.
+  - The paper account's base currency is CAD (net liquidation 25,000.00 CAD, 0 positions).
+  - IB Gateway 10.50 negotiates server version 223 with IBKR's `ibapi` client (NautilusTrader's
+    adapter needs 213+). `ib_async` reports 178 because that is its own maximum.
+  - Still to do: rerun the check after the 11:45 PM New York restart.
+- Phase 3: waits for the account layer.
 
 ## Phase 1: install IB Gateway (no login yet)
 
@@ -66,9 +72,8 @@ Where each command runs:
    .venv/bin/python deploy/checks/check_gateway.py
    ```
 
-   It must end with `ALL CHECKS PASSED`. It checks the server version (the NautilusTrader IB adapter
-   needs 213 or newer), that every account is a paper (`DU...`) account, the account summary,
-   positions, server time, and SPY daily and 1-minute history. It connects with `readonly=True` and
+   It must end with `ALL CHECKS PASSED`. It checks that every account is a paper (`DU...`) account,
+   the account summary, positions, server time, and SPY daily and 1-minute history. It connects with `readonly=True` and
    never places orders.
 
 6. Leave it running through IB Gateway's nightly restart (11:45 PM New York) and rerun the check the
@@ -93,7 +98,9 @@ per-bot limits, HALT and the audit log. Then:
 
 - `ib-gateway/docker-compose.yml`: the pinned image, paper mode, API on `127.0.0.1:4002` only, no VNC.
 - `ib-gateway/load-secrets.sh`: reads the login and the read-only flag from SSM into `/etc/trading/`
-  (root only). Finds the snap AWS CLI, which systemd's PATH lacks.
+  (directory root-only, 0700). The password file is owned by uid 1000 (the container's `ibgateway`
+  user) with mode 0400, because the container reads it through a bind mount. Finds the snap AWS CLI,
+  which systemd's PATH lacks.
 - `ib-gateway/ib-gateway.service`: runs `docker compose up` after the loader.
 - `ib-gateway/install.sh`: copies the three files to root-owned locations and pulls the image.
 - `checks/check_gateway.py`: Phase 2 read-only check.

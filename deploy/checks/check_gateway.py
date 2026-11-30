@@ -6,17 +6,16 @@ Run on the trading host as the trader user:
     python3 deploy/checks/check_gateway.py --port 4002 --client-id 901
 
 Places no orders (connects with readonly=True). Exits non-zero if any check fails.
-Checks: server version (the NautilusTrader IB adapter needs protocol 213+), paper-only accounts,
-account summary, positions, server time, daily and 1-minute SPY history.
+Checks: paper-only accounts, account summary (in the account's base currency), positions, server time,
+daily and 1-minute SPY history. The printed server version is the one negotiated with ib_async, which
+caps it at its own maximum (178), so it does not show the gateway's own maximum; the NautilusTrader
+adapter's connection is tested separately.
 Account ids are masked in the output.
 """
 import argparse
 import sys
 
 from ib_async import IB, Stock
-
-NAUTILUS_MIN_SERVER_VERSION = 213
-
 
 def mask(acct: str) -> str:
     return acct[:3] + "*" * max(0, len(acct) - 5) + acct[-2:]
@@ -38,11 +37,7 @@ def main() -> int:
         return 1
 
     try:
-        sv = ib.client.serverVersion()
-        ok = sv >= NAUTILUS_MIN_SERVER_VERSION
-        print(f"{'ok  ' if ok else 'FAIL'} server version {sv} (NautilusTrader needs {NAUTILUS_MIN_SERVER_VERSION}+)")
-        if not ok:
-            failures.append("server version")
+        print(f"info server version negotiated with ib_async: {ib.client.serverVersion()}")
 
         accts = ib.managedAccounts()
         paper = bool(accts) and all(a.startswith("DU") for a in accts)
@@ -52,10 +47,13 @@ def main() -> int:
 
         print(f"ok   server time {ib.reqCurrentTime().isoformat()}")
 
-        summary = {v.tag: v.value for v in ib.accountSummary() if v.currency in ("USD", "BASE", "")}
+        summary = {v.tag: (v.value, v.currency) for v in ib.accountSummary() if v.currency not in ("", "BASE")}
+        ok = "NetLiquidation" in summary
+        print(f"{'ok  ' if ok else 'FAIL'} account summary")
         for tag in ("NetLiquidation", "TotalCashValue", "BuyingPower"):
-            print(f"     {tag} = {summary.get(tag)}")
-        if "NetLiquidation" not in summary:
+            val, cur = summary.get(tag, (None, ""))
+            print(f"     {tag} = {val} {cur}")
+        if not ok:
             failures.append("account summary")
 
         pos = ib.positions()
@@ -72,9 +70,10 @@ def main() -> int:
         if not daily:
             failures.append("daily history")
 
-        minute = ib.reqHistoricalData(spy, endDateTime="", durationStr="1 D", barSizeSetting="1 min",
+        minute = ib.reqHistoricalData(spy, endDateTime="", durationStr="2 D", barSizeSetting="1 min",
                                       whatToShow="TRADES", useRTH=False)
-        print(f"{'ok  ' if minute else 'FAIL'} SPY 1-min bars (last session, incl. extended hours): {len(minute)}")
+        print(f"{'ok  ' if minute else 'FAIL'} SPY 1-min bars (last 2 days, incl. extended hours): {len(minute)}"
+              + (f", {minute[0].date} to {minute[-1].date}" if minute else ""))
         if not minute:
             failures.append("1-minute history")
     finally:
