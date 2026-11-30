@@ -118,12 +118,14 @@ logs the gateway out.
 
 ### Target: IB Gateway (TWS API) on the trading host
 
-Follow ARCHITECTURE.md section 5. Compose sketch (pin the image tag; values come from SSM at start-up):
+Follow [deploy/README.md](../deploy/README.md) (scripts in `deploy/`). The compose file is
+`deploy/ib-gateway/docker-compose.yml`; credentials come from SSM through `deploy/ib-gateway/load-secrets.sh`.
+Its main settings, for reference:
 
 ```yaml
 services:
   ib-gateway:
-    image: ghcr.io/gnzsnz/ib-gateway:<pinned-version>
+    image: ghcr.io/gnzsnz/ib-gateway:10.50.1h
     restart: always
     environment:
       TWS_USERID: ${TWS_USERID}

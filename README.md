@@ -17,6 +17,7 @@ Status: design. Start with [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md); setup f
 ## Layout
 
 - `docs/` – architecture (including the TWS switching plan) and setup steps.
+- `deploy/` – TWS switch runbook and scripts: trading host launch, IB Gateway in Docker, checks, cutover.
 - `ingest/discord/` – Discord alt-account poller, one-year backfill, feeder, helpers.
 - `ingest/news/` – SEC, Finnhub, ApeWisdom and Bank of Canada fetchers (from the trading-desk workflow).
 - `legacy/clientportal/` – the current Client Portal Web API brokers, auto-login and MCP servers, kept for

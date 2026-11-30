@@ -1,0 +1,30 @@
+# IB Gateway (TWS API) for the PAPER account. Started by ib-gateway.service, not by hand.
+# Image pinned to the stable channel, 10.50.1h with IBC 3.24.2 (2026-11-19). The image moves from IBC
+# to ibcontroller on master no earlier than 2027-01-10; that change breaks this file, so keep the pin.
+name: trading
+services:
+  ib-gateway:
+    image: ghcr.io/gnzsnz/ib-gateway:10.50.1h
+    restart: always
+    env_file:
+      - /etc/trading/ib-gateway.env        # TWS_USERID and IB_READ_ONLY, written from SSM at start
+    environment:
+      TWS_PASSWORD_FILE: /run/secrets/ibkr_password
+      TRADING_MODE: paper
+      READ_ONLY_API: ${IB_READ_ONLY:-yes}
+      AUTO_RESTART_TIME: "11:45 PM"
+      TWOFA_TIMEOUT_ACTION: restart
+      RELOGIN_AFTER_TWOFA_TIMEOUT: "yes"
+      EXISTING_SESSION_DETECTED_ACTION: primary
+      ALLOW_BLIND_TRADING: "no"
+      TIME_ZONE: America/New_York
+      TZ: America/New_York
+    secrets:
+      - ibkr_password
+    ports:
+      - "127.0.0.1:4002:4004"              # paper API, localhost only; no VNC
+    logging:
+      driver: journald
+secrets:
+  ibkr_password:
+    file: /etc/trading/ibkr_password

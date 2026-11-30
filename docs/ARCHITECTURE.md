@@ -279,8 +279,10 @@ A rerun with the same commit, config, data and a warm cache must produce identic
 
 Today the paper account runs through the Client Portal Web API on the KiroCrew box
 (`legacy/clientportal/`). IBKR allows one login per username, so Client Portal and IB Gateway cannot
-both be logged in to the paper account. The switch moves everything to IB Gateway on a dedicated
-trading host.
+both be logged in to the paper account. The switch moves everything to IB Gateway on a dedicated trading host.
+
+**Runbook and scripts: [deploy/README.md](../deploy/README.md).** Phases 0-2 are scripted; Phase 3 waits
+for the account layer.
 
 **Phase 0: trading host**
 - New EC2 instance `trading-box`, separate from the KiroCrew box: `t3.large` (x86, 8 GB), 100 GB gp3,
@@ -293,7 +295,7 @@ trading host.
 - Docker installed; the framework deployed from git; Python 3.12 virtualenv with the pinned packages.
 
 **Phase 1: IB Gateway in Docker (paper)**
-- Image `ghcr.io/gnzsnz/ib-gateway`, **pinned to an exact version tag**. The image moves from IBC to
+- Image `ghcr.io/gnzsnz/ib-gateway:10.50.1h` (stable channel, IBC 3.24.2), **pinned**. The image moves from IBC to
   ibcontroller on `master` no earlier than 2027-01-10, which breaks compose and env files.
   aarch64 is supported from 10.37.1l / 10.39.1e.
 - `TRADING_MODE=paper`, password from a file (`TWS_PASSWORD_FILE`) written from SSM at start-up,
