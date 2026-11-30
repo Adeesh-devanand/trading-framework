@@ -85,12 +85,11 @@ Where each command runs:
 
 ## Phase 3: orders on paper (after the account layer exists)
 
-Waits for the framework's account layer (ARCHITECTURE.md 3.5), so that every order goes through
-per-bot limits, HALT and the audit log. Then:
+Waits for the framework's account layer (ARCHITECTURE.md 3.5) and the users and firewall
+(ARCHITECTURE.md section 6), so that every order goes through per-bot limits, HALT and the audit log
+and nothing else can reach port 4002. Write access is already on (see Status). Then:
 
-- **WSL**: `aws ssm put-parameter --name /trading/ibkr/read_only --type String --value no --overwrite --region us-east-2 --profile vetra-admin`
-- **BOX**: `sudo systemctl restart ib-gateway`
-- Run the order tests in ARCHITECTURE.md section 5, Phase 3.
+- Run the order tests in ARCHITECTURE.md section 5, Phase 3, including the firewall check.
 
 ## Rollback
 

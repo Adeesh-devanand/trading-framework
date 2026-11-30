@@ -5,6 +5,7 @@ bots and strategies. Read it before adding any of those. It also contains the pl
 IBKR Client Portal API to IB Gateway (TWS API).
 
 Status: design, 2026-11-30. Nothing below is implemented yet except where marked **exists**.
+The account layer's core (section 3.5) **exists** in `framework/account/`, tested against a fake broker.
 
 ## 1. Scope
 
@@ -168,34 +169,54 @@ class Context:
 ### 3.5 Account layer
 
 One IBKR account is split into virtual sub-accounts, one per bot. IBKR sees one netted account;
-the account layer keeps the truth per bot.
+the account layer keeps the truth per bot. **Core exists** in `framework/account/`
+(`tests/account/` covers every rule below against `FakeBroker`). Not yet built: the NautilusTrader
+backtest broker, the IB Gateway live broker, and the local API the `bots` user calls (section 6).
 
-**Ownership.** Every order id starts with the bot id. Every fill is attributed to that bot. The ledger
-records, per bot: cash, positions (long or short) with lots and cost basis, realized and unrealized P&L,
-fees, and a borrow-fee accrual for shorts.
+**Ownership.** Every order id is `<bot_id>-<seq>` (sent to IBKR as `orderRef`), and every fill is
+booked to the bot that owns the order. Bot ids are lowercase letters, digits and `_`, so the prefix is
+unambiguous. Per bot the ledger keeps: cash, signed positions with average-cost basis, realized P&L,
+commissions and borrow fees. A sell by a bot that holds no shares opens a short for that bot; it can
+never reduce another bot's shares. Two bots may hold the same symbol in opposite directions; IBKR shows the net.
 
-**Invariants, checked after every fill and at every reconciliation:**
-- The sum of all bots' positions in a symbol equals IBKR's position in that symbol.
-- A bot can only sell shares it owns, or open a short within its own limits. It can never close another
-  bot's position. Two bots may hold the same symbol in opposite directions; IBKR will show the net.
-- A mismatch halts new orders for the affected symbol and raises an alert.
+**State is the audit log.** Every change (allocation, limits, accepted or rejected order, fill, status,
+borrow fee, symbol halt) is appended to a JSON-lines log, fsynced, and then applied from the record
+that was written. A restart rebuilds the ledger by replaying the log through the same code. Records
+are never edited. After a restart the live broker must also report its open orders and executions
+since the last record; executions are idempotent on the broker's execution id.
 
-**Per-bot limits** (values are configuration, not decided here): allocated capital, max order notional,
-max position size, max gross and net exposure, max short exposure, orders per day, open orders.
-Account-wide: the HALT switch, which stops all new orders, and an append-only audit log of every request.
+**Reconciliation.** The sum of all bots' positions in a symbol must equal the broker's position.
+Live position reports lag fills, so this runs after fills settle and on a timer, not inside each fill.
+A mismatch halts new orders in that symbol (other symbols keep trading) until someone clears it by hand.
+These also halt the symbol: a fill for an order the layer did not send, an overfill, and a fill whose
+symbol or side does not match its order. The fill is still booked, because it really happened.
 
-**Shorting.** Live: check IBKR's shortable-shares data before a short. Backtest: assume S&P 500 stocks
-are borrowable, charge a configurable borrow fee, and apply a margin requirement per bot.
+**Pre-trade checks** (values are configuration, `BotLimits`): max order notional, max position
+notional, max gross and net exposure, max short exposure (0 = no shorting), orders per New York day,
+open orders, an optional symbol allowlist, and no margin unless allowed (open buys must be covered by
+the bot's cash). Exposure checks are worst case over the bot's open orders: each symbol is checked as if
+all open buys filled and as if all open sells filled. Market orders are priced at the reference price,
+plus a buffer (default 2%) for buys. If any input is missing (no price, shortable lookup failed) the
+order is refused, never guessed. Account-wide: the HALT file stops all new orders; cancels still go through.
+
+**Shorting.** Live: IBKR's shortable-shares data. Backtest: S&P 500 stocks are assumed borrowable.
+Borrow fees accrue daily at a configurable annual rate on short notional / 360.
+
+**Currency.** Each sub-account has one currency (USD for US stocks) and refuses orders in another.
+The paper account's base currency is CAD; conversion and allocation across currencies are left to
+the money layer, which is out of scope here.
 
 **Orders cross, they do not net.** If bot A buys and bot B sells the same symbol at once, both orders go
 to the broker. Internal netting would save commissions but makes fills harder to simulate honestly.
+Phase 3 must test whether IBKR's self-trade prevention rejects or cancels one side.
 
 ```python
-class Account:
-    cash: Money
+class Account:                                   # framework/account/manager.py
+    cash: Decimal
     positions: dict[str, Position]
-    def submit(self, order: OrderRequest) -> OrderId: ...      # checked against limits first
-    def cancel(self, order_id: OrderId) -> None: ...
+    def equity(self) -> Decimal: ...
+    def submit(self, order: OrderRequest) -> str: ...   # raises OrderRejected(reasons); nothing sent
+    def cancel(self, order_id: str) -> None: ...        # own orders only
     def open_orders(self) -> list[Order]: ...
     def fills(self, since: datetime | None = None) -> list[Fill]: ...
 ```
@@ -203,11 +224,12 @@ class Account:
 ### 3.6 Broker (southbound interface)
 
 ```python
-class Broker:
+class Broker(Protocol):                          # framework/account/broker.py
+    def connect(self, on_fill, on_status) -> None: ...  # fills and cancel/reject updates
     def submit(self, order: BrokerOrder) -> None: ...
     def cancel(self, client_order_id: str) -> None: ...
     def positions(self) -> dict[str, Decimal]: ...
-    def subscribe_fills(self, callback) -> None: ...
+    def is_shortable(self, symbol: str) -> bool: ...
 ```
 
 - **Backtest:** NautilusTrader `BacktestEngine` with its simulated exchange. Bots see daily bars;
@@ -217,7 +239,8 @@ class Broker:
   bar's open plus configurable slippage, plus IBKR commissions. Limit orders fill only if the bar trades
   through the price.
 - **Live:** NautilusTrader `LiveNode` with its Interactive Brokers adapter, connected to IB Gateway
-  (section 5). The account layer wraps it so limits, HALT and the audit log apply.
+  (section 5). The account layer wraps it so limits, HALT and the audit log apply, and the firewall in
+  section 6 makes the account layer the only way in.
 
 ### 3.7 LLM layer
 
@@ -297,7 +320,7 @@ for the account layer.
 **Phase 0: trading host**
 - New EC2 instance `trading-box`, separate from the KiroCrew box: `t3.large` (x86, 8 GB), 100 GB gp3,
   Ubuntu 24.04, us-east-2, no inbound ports except SSH from the KiroCrew box's security group.
-  The KiroCrew agent has SSH access during setup; review that before live trading.
+  The KiroCrew agent has SSH access as `ubuntu` during setup; section 6 replaces that before bots trade.
 - Instance role: `bedrock:InvokeModel` for the chosen models, `ssm:GetParameter` on the framework's
   parameters, S3 write to the backup bucket. Nothing else.
 - Secrets in SSM Parameter Store (SecureString): IBKR paper username and password, Alpaca key and
@@ -322,28 +345,83 @@ for the account layer.
   adapter's `ibapi` transport; the adapter needs a distinct `client_id` per process, not a multiple of 1000.
 
 **Phase 3: orders on paper**
-- Set `READ_ONLY_API=no`. Route orders only through the account layer (limits, HALT, audit log).
+- `READ_ONLY_API=no` (done 2026-11-30). Route orders only through the account layer (limits, HALT,
+  audit log), and turn on the users and firewall in section 6 first, so nothing else can reach port 4002.
 - Tests: a small market order and cancel, a limit order, a short and cover, two bots in the same symbol
-  with the ownership invariant holding, HALT blocking new orders, reconciliation after a gateway restart.
+  with the ownership invariant holding, HALT blocking new orders, reconciliation after a gateway restart,
+  opposite orders from two bots at once (self-trade prevention), and a connection to 4002 as `bots`
+  being refused.
 
 **Phase 4: tools for agents (optional)**
 - Rebuild the read-only and trade MCP tools on the new host's account layer, if agents should still
   read the account or trade. Agents reach them over a private, authenticated channel, never over the
   public internet.
 
-**Rollback:** stop the container and re-enable the Client Portal services on the KiroCrew box
-(`sudo systemctl enable --now ibkr-gateway.service ibkr-paper-login.timer`). The old brokers are
-unchanged until Phase 4.
+**Rollback:** the Client Portal install was removed from the KiroCrew box on 2026-11-30 (backup in
+`/root/ibkr-clientportal-backup-2026-11-30.tgz` there; source in `legacy/clientportal/`). Rolling back
+now means reinstalling it from those. For a quick stop, `sudo systemctl stop ib-gateway` on trading-box.
 
 **Live account (later, separate decision):** IB Gateway with a live login needs its 2FA approved on
 the IBKR app, typically about once a week; `AUTO_RESTART_TIME` avoids daily 2FA. Everything above
 stays paper-only until then.
 
-## 6. Repository layout (target)
+## 6. Trading host: users and firewall
+
+Goal: the same guarantee the KiroCrew box had with Client Portal. Only the account layer can reach the
+broker, so per-bot limits, HALT and the audit log apply even if a bot is buggy or an LLM misbehaves, and
+agents can watch the box without being able to change it. All of this must be in place before bots
+trade (Phase 3).
+
+**Background: the KiroCrew box.** `guard.sh` sent every connection to `localhost:5000` (Client Portal)
+through an `IBKR_GUARD` iptables chain that allowed only root and the broker service users, and reset
+everyone else, including `ec2-user` and every agent. A second rule dropped port 5000 from outside.
+
+**Users on trading-box**
+- `ubuntu`: admin, for Adeesh over SSM. The only user with sudo or in the `docker` group.
+- `broker`: runs the account layer as a systemd service. The only non-root user the firewall lets
+  reach the gateway. Owns the audit log and HALT file directory (`/var/lib/trading/account/`, mode 0750).
+  No sudo, no Docker, no login shell.
+- `bots`: runs the framework's bot runner, the preprocessors and the data recorders. Trades only
+  through `broker`'s local API (a Unix socket in `/run/trading/`, group `bots`). Reads the data store,
+  writes its own run output. No sudo, no Docker, blocked from port 4002 and the container network.
+- `observer`: the user KiroCrew agents SSH in as once bots trade. Member of `systemd-journal` and read
+  access to logs, the audit log and `runs/`; can run the read-only check scripts. Cannot write code,
+  config or state, cannot reach the gateway, no sudo. Deploys happen only through a git pull or deploy
+  script Adeesh runs as `ubuntu`.
+- `ibgateway` (uid 1000 inside the container): unchanged. The password file stays mode 0400 owned by
+  uid 1000 under the root-only `/etc/trading/`.
+- Secrets: the HALT file can be created by `ubuntu` or `broker`; the Discord token belongs to `bots`;
+  Bedrock goes through the instance role, so no key on disk.
+
+Today agents SSH in as `ubuntu`, which has passwordless sudo and Docker, so they could edit bots,
+turn the firewall off or run commands in the container. Moving agents to `observer` is the step that
+closes that, and it happens before Phase 3.
+
+**Firewall** (iptables, applied by `trading-firewall.service` before `ib-gateway.service` starts,
+because Ubuntu does not restore iptables rules on boot)
+- Clients connect to `127.0.0.1:4002`; Docker's root-owned `docker-proxy` relays to the container's
+  port 4004. Rule 1, in `OUTPUT`: a new TCP connection to a local address on port 4002 is accepted only
+  from uid 0 and `broker`, and rejected with a TCP reset otherwise.
+- Rule 2, in `OUTPUT`: the same owner check for connections to the container subnet on port 4004, so
+  nobody can skip the proxy. The compose file pins the network to a fixed subnet (for example
+  `172.30.40.0/29`) so this rule does not break when the container's address changes.
+- Rule 3, in `DOCKER-USER`: drop traffic to the container from anything but the host itself.
+- The published port stays bound to `127.0.0.1`; the security group allows only SSH from the
+  KiroCrew box. Port 4002 is never open to the network.
+- Check: `deploy/checks/check_firewall.sh` connects to 4002 as `bots` and `observer` and expects a
+  refusal, and as `broker` and expects the API handshake. Phase 3 runs it.
+
+**Build order**
+1. Create the users and directories; move the Discord poller to `bots`.
+2. Pin the container subnet; add `trading-firewall.service` and the check; verify with the gateway running.
+3. Run the account layer as `broker` with its socket API; point the bot runner at the socket.
+4. Create `observer`, give the KiroCrew box's key to it, and remove that key from `ubuntu`.
+
+## 7. Repository layout (target)
 
 ```
 docs/            ARCHITECTURE.md, SETUP.md
-framework/       clock, events, store, sources, preprocess, queues, bot SDK, account, brokers, llm, runner
+framework/       clock, events, store, sources, preprocess, queues, bot SDK, account (exists), brokers, llm, runner
 ingest/          data recorders and backfills (Discord exists; news, bars, SEC to come)
 bots/            bots, one package each (out of scope for the framework)
 deploy/          trading host: compose file, systemd units, SSM parameter names, bootstrap script
@@ -353,7 +431,7 @@ tests/           lookahead guards, account-layer invariants, fill model, reprodu
 data/, runs/     git-ignored
 ```
 
-## 7. Known caveats
+## 8. Known caveats
 
 - Discord: edits are baked in, deleted messages are missing, threads are skipped, 93 messages are
   image-only, and volume fell from about 5,000 a month (Dec-Jan) to about 1,100 a month (Aug-Nov).
