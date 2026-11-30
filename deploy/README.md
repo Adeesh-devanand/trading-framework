@@ -1,5 +1,12 @@
 # TWS switch runbook
 
+> **Conflict, read first (2026-11-30 08:50 UTC).** Another session already built a trading host,
+> `trading-box` (Ubuntu 24.04, `t3.large`, user `ubuntu`), on branch `nautilus-stable`. This kit was
+> written for a new Amazon Linux 2023 host and does not match it: **do not run `aws/launch.sh` or
+> `host/bootstrap.sh`**. `launch.sh` now refuses if `trading-box` exists. Phases 1-2 (IB Gateway
+> compose file, secret loader, unit, check, cutover, rollback) still apply once adapted to Ubuntu
+> paths and packages.
+
 Moves the paper account from the Client Portal Web API on the KiroCrew box to IB Gateway (TWS API) on a
 dedicated trading host. Background and reasons: [ARCHITECTURE.md section 5](../docs/ARCHITECTURE.md).
 

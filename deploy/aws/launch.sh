@@ -20,10 +20,11 @@ BUCKET="${BACKUP_BUCKET:-trading-host-backup-$ACCOUNT}"
 echo "account $ACCOUNT, region $REGION, type $TYPE, bucket $BUCKET"
 
 existing=$($AWS ec2 describe-instances \
-  --filters "Name=tag:Name,Values=$NAME" "Name=instance-state-name,Values=pending,running,stopping,stopped" \
-  --query 'Reservations[].Instances[].InstanceId' --output text)
+  --filters "Name=tag:Name,Values=$NAME,trading-box" "Name=instance-state-name,Values=pending,running,stopping,stopped" \
+  --query 'Reservations[].Instances[].[InstanceId,Tags[?Key==`Name`]|[0].Value]' --output text)
 if [ -n "$existing" ]; then
-  echo "An instance named $NAME already exists: $existing. Not creating another."
+  echo "A trading host already exists:"; echo "$existing"
+  echo "Not creating another. Use the existing host (see deploy/README.md)."
   exit 1
 fi
 
