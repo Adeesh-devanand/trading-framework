@@ -31,3 +31,6 @@ runs/
 clientportal.gw/
 clientportal.gw.zip
 *.jar
+
+# Scripts that load secrets at runtime (they contain none)
+!deploy/ib-gateway/load-secrets.sh
